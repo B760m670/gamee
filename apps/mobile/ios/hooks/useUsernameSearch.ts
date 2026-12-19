@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useAccountNetwork } from '../store/network'
+import { useProfileStore } from '../store/profile'
 import { queryLedgerUsernameOwner } from '../modules/spiritchat-crypto-core'
 
 export interface FoundUser {
@@ -26,42 +28,40 @@ export function useUsernameSearch(query: string) {
   const [results, setResults] = useState<FoundUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState<string | null>(null)
-  const token = useRef(0)
+  const fingerprint = useProfileStore(s => s.fingerprint)
+  const chainHash = useAccountNetwork(s => s.chainHash)
+  const syncedAt = useAccountNetwork(s => s.syncedAt)
+  const normalized = normalizeUsernameQuery(query)
 
   useEffect(() => {
-    const normalized = normalizeUsernameQuery(query)
-
+    setResults([])
+    setError(null)
     if (normalized.length < 5 || !/^[a-z0-9_]+$/.test(normalized)) {
-      setResults([])
       setLoading(false)
-      setError(null)
       return
     }
 
-    const myToken = ++token.current
+    let cancelled = false
     setLoading(true)
-    setError(null)
-
     const timer = setTimeout(async () => {
       try {
         const owner = await queryLedgerUsernameOwner(normalized)
-        if (token.current !== myToken) return
-        setResults(
-          owner.status === 'found'
-            ? [{ peerId: owner.peerId, fingerprint: owner.fingerprint, publicKeyBase64: owner.ownerPublicKeyBase64, username: normalized }]
-            : []
-        )
+        if (cancelled) return
+        setResults(owner.status === 'found'
+          ? [{ peerId: owner.peerId, fingerprint: owner.fingerprint, publicKeyBase64: owner.ownerPublicKeyBase64, username: normalized }]
+          : [])
       } catch {
-        if (token.current !== myToken) return
-        setError('Не удалось выполнить поиск — проверь соединение')
-        setResults([])
+        if (!cancelled) setError('Не удалось проверить локальный реестр имён')
       } finally {
-        if (token.current === myToken) setLoading(false)
+        if (!cancelled) setLoading(false)
       }
-    }, 500)
+    }, 350)
 
-    return () => clearTimeout(timer)
-  }, [query])
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [normalized, fingerprint, chainHash, syncedAt])
 
-  return { results, loading, error }
+  return { results, loading, error, hasSynced: syncedAt !== null }
 }

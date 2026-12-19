@@ -705,6 +705,8 @@ public class SpiritchatCryptoCoreModule: Module {
       while let event = await session.node.nextEvent() {
         if case .listeningOn(let address) = event {
           session.recordListenAddress(address)
+        } else if case .listenAddressExpired(let address) = event {
+          session.forgetListenAddress(address)
         }
         var encoded = P2pSession.encode(event)
         if case .recoveryBackupResolved(_, let backup) = event {

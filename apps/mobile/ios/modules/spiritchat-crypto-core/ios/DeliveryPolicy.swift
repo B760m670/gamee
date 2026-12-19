@@ -23,7 +23,7 @@ import Foundation
 /// device to be dialable from outside, so the mode that protects metadata
 /// is also the mode that works from behind carrier-grade NAT, where a
 /// direct connection to a contact is usually impossible anyway.
-enum DeliveryRoute {
+enum DeliveryRoute: Equatable {
   /// Deposit into the mix. Nothing on the wire links this device to the
   /// recipient.
   case mix

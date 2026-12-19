@@ -39,7 +39,7 @@ async fn bob_resolves_a_username_alice_announced() {
                 }
             }
             Some(event) = bob.next_event() => {
-                if matches!(event, P2pEvent::PeerIdentified(p) if p == alice_peer_id) {
+                if matches!(event, P2pEvent::PeerIdentified { peer: p, .. } if p == alice_peer_id) {
                     alice_identified = true;
                 }
             }
@@ -163,7 +163,7 @@ async fn resolving_an_unclaimed_username_fails_cleanly() {
         tokio::select! {
             Some(_) = alice.next_event() => {}
             Some(event) = bob.next_event() => {
-                if matches!(event, P2pEvent::PeerIdentified(p) if p == alice_peer_id) {
+                if matches!(event, P2pEvent::PeerIdentified { peer: p, .. } if p == alice_peer_id) {
                     break;
                 }
             }

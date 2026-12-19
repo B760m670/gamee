@@ -10,9 +10,10 @@ use spiritchat_p2p_core::P2pEvent;
 #[derive(uniffi::Enum)]
 pub enum FfiP2pEvent {
     ListeningOn { address: String },
+    ListenAddressExpired { address: String },
     PeerDiscoveredLocally { peer_id: String },
     PeerConnected { peer_id: String },
-    PeerIdentified { peer_id: String },
+    PeerIdentified { peer_id: String, supports_chain_sync: bool },
     PeerDisconnected { peer_id: String },
     DialFailed { peer_id: Option<String>, reason: String },
     RelayReservationFailed { reason: String },
@@ -45,7 +46,7 @@ pub enum FfiP2pEvent {
     LedgerSubmissionRejected { reason: String },
     UsernameOwnerResolved { username: String, owner_public_key: Vec<u8>, claimed_at_height: u64 },
     UsernameOwnerNotFound { username: String },
-    ChainSyncCompleted { height: u64 },
+    ChainSyncCompleted { peer_id: String, height: u64 },
     ChainSyncFailed { peer_id: String, reason: String },
     NewBlockMined { height: u64 },
     MixPacketArrived { payload: Vec<u8> },
@@ -62,11 +63,12 @@ impl From<P2pEvent> for FfiP2pEvent {
     fn from(event: P2pEvent) -> Self {
         match event {
             P2pEvent::ListeningOn(address) => Self::ListeningOn { address: address.to_string() },
+            P2pEvent::ListenAddressExpired(address) => Self::ListenAddressExpired { address: address.to_string() },
             P2pEvent::PeerDiscoveredLocally(peer) => {
                 Self::PeerDiscoveredLocally { peer_id: peer.to_string() }
             }
             P2pEvent::PeerConnected(peer) => Self::PeerConnected { peer_id: peer.to_string() },
-            P2pEvent::PeerIdentified(peer) => Self::PeerIdentified { peer_id: peer.to_string() },
+            P2pEvent::PeerIdentified { peer, supports_chain_sync } => Self::PeerIdentified { peer_id: peer.to_string(), supports_chain_sync },
             P2pEvent::PeerDisconnected(peer) => Self::PeerDisconnected { peer_id: peer.to_string() },
             P2pEvent::DialFailed { peer, reason } => {
                 Self::DialFailed { peer_id: peer.map(|p| p.to_string()), reason }
@@ -138,7 +140,7 @@ impl From<P2pEvent> for FfiP2pEvent {
                 Self::UsernameOwnerResolved { username, owner_public_key, claimed_at_height }
             }
             P2pEvent::UsernameOwnerNotFound { username } => Self::UsernameOwnerNotFound { username },
-            P2pEvent::ChainSyncCompleted { height } => Self::ChainSyncCompleted { height },
+            P2pEvent::ChainSyncCompleted { peer, height } => Self::ChainSyncCompleted { peer_id: peer.to_string(), height },
             P2pEvent::ChainSyncFailed { peer, reason } => {
                 Self::ChainSyncFailed { peer_id: peer.to_string(), reason }
             }

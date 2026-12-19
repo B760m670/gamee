@@ -8,6 +8,7 @@ pub enum P2pEvent {
     /// (a direct address, or one reachable through a peer-run circuit
     /// relay after `Command::ReserveRelaySlot`).
     ListeningOn(Multiaddr),
+    ListenAddressExpired(Multiaddr),
 
     /// Found `peer` on the local network (mDNS) — safe to dial
     /// immediately, no DHT lookup needed.
@@ -21,7 +22,7 @@ pub enum P2pEvent {
     /// a peer (`PeerConnected`) does not by itself mean the DHT knows how
     /// to reach them — this is the separate, slightly later signal that a
     /// `put_record`/`get_record` involving `peer` now has someone to ask.
-    PeerIdentified(PeerId),
+    PeerIdentified { peer: PeerId, supports_chain_sync: bool },
 
     /// The connection to `peer` dropped.
     PeerDisconnected(PeerId),
@@ -201,7 +202,7 @@ pub enum P2pEvent {
     /// `Command::RequestChainSync` finished catching up to `peer`'s tip
     /// (or confirmed this node's own tip was already at least as heavy —
     /// also a success).
-    ChainSyncCompleted { height: u64 },
+    ChainSyncCompleted { peer: PeerId, height: u64 },
     ChainSyncFailed { peer: PeerId, reason: String },
 
     /// This node's own mining loop (`Command::StartMining`) found a valid

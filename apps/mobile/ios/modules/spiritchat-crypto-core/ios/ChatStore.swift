@@ -22,19 +22,27 @@ enum ChatStore {
     let ratchetBytes: Data
   }
 
-  /// A plaintext message not yet handed to the transport successfully —
+  /// A message not yet acknowledged by the peer or entry relay —
   /// created the instant `ChatManager.sendMessage` is called (so sending
   /// works immediately even while offline/disconnected) and removed only
-  /// once `P2pEvent.EnvelopeDelivered` confirms it. `peerPublicKey` is
+  /// once the transport acknowledges it. `peerPublicKey` is
   /// carried here (not just `peerId`) because establishing a *first*
   /// session with this peer needs it for X3DH, and nothing else on this
   /// device may have it cached yet.
+  struct PreparedEnvelope: Codable {
+    let bytes: Data
+    let previousRatchet: Data?
+    let nextRatchet: Data
+    let startsSession: Bool
+  }
+
   struct OutboxItem: Codable {
     let localId: String
     let peerId: String
     let peerPublicKey: Data
     let plaintext: Data
     let createdAt: Double
+    var prepared: PreparedEnvelope? = nil
   }
 
   private static func chatsDirectory(slot: Int) -> URL {

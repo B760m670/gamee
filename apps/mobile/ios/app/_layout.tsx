@@ -7,12 +7,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { useFonts, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-fonts/nunito'
 import {
-  hasIdentity,
-  fingerprint as cryptoCoreFingerprint,
-  p2pLocalPeerId,
   addP2pEventListener,
   addChatEventListener,
-  requestLedgerChainSync,
 } from '../modules/spiritchat-crypto-core'
 import { useProfileStore, handleRecoveryBackupEvent } from '../store/profile'
 import { useChatStore } from '../store/chat'
@@ -116,55 +112,14 @@ export default function RootLayout() {
   }, [fingerprint])
 
   useEffect(() => {
-    // On a fresh install there's no identity yet — onboarding (create or
-    // restore, see app/(onboarding)) hasn't run, so the calls below would
-    // throw. index.tsx handles that routing; this effect only logs the
-    // already-loaded identity as a smoke test, so skip it rather than log
-    // a misleading "failed" error for what's actually the expected state.
-    if (!hasIdentity()) return
-
-    // A stable fingerprint across restarts is the proof that Keychain
-    // persistence actually works, not just that the native library loaded.
-    try {
-      console.log('[CryptoCore] identity fingerprint: ' + cryptoCoreFingerprint())
-    } catch (err) {
-      console.error('[CryptoCore] failed to load identity', err)
-    }
-
-    // The P2P node is started natively as soon as the module loads (see
-    // P2pSession.swift); this just confirms it's alive and starts
-    // forwarding its events. There is no server — `p2pLocalPeerId()` is
-    // this device's address on the public IPFS DHT it joined directly.
-    try {
-      console.log('[P2P] local peer id: ' + p2pLocalPeerId())
-    } catch (err) {
-      console.error('[P2P] failed to read local peer id', err)
-    }
     const unsubscribe = addP2pEventListener((event) => {
-      console.log('[P2P] event: ' + JSON.stringify(event))
-
-      // Opportunistically catches this node's @username ledger up to
-      // whatever a newly connected peer knows. Without this, a freshly
-      // launched (or long-idle) app only sees blocks minted *after* it
-      // happened to be listening, and a username availability check or
-      // contact search could give a wrong answer purely because this
-      // device hasn't caught up yet — a no-op once already at least as
-      // heavy as the peer, so this is safe to fire on every connection.
-      if (event.type === 'peerConnected') {
-        requestLedgerChainSync(event.peerId).catch(() => {})
-      }
-
-      // Observational only — see store/network.ts. Fed from this one
-      // global listener rather than from the diagnostics screen's own,
-      // so the screen shows the connection history since launch instead
-      // of only what happened while it was open.
-      useNetworkStore.getState().handleEvent(event)
-
       handlePeerAvatarEvent(event)
       handleRecoveryBackupEvent(event)
     })
     return unsubscribe
   }, [])
+
+  useEffect(() => addP2pEventListener(useNetworkStore.getState().handleEvent, { includeInactive: true }), [])
 
   return (
     <ErrorBoundary>
@@ -177,7 +132,6 @@ export default function RootLayout() {
               screenOptions={{
                 headerShown: false,
                 contentStyle: { backgroundColor: '#000000' },
-                cardStyle:    { backgroundColor: '#000000' },
               }}
             >
               <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />

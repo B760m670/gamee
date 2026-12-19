@@ -32,7 +32,7 @@ export default function ChatsScreen() {
   const [query, setQuery] = useState('')
   const active = query.length > 0
 
-  const { results: rawResults, loading: searching, error } = useUsernameSearch(query)
+  const { results: rawResults, loading: searching, error, hasSynced } = useUsernameSearch(query)
   // Never let someone find and message their own account — a self-lookup
   // always resolves (this device published its own claim), but there is
   // no legitimate reason to open a "chat" with yourself.
@@ -146,7 +146,10 @@ export default function ChatsScreen() {
         ) : results.length === 0 ? (
           <View style={s.hint}>
             <Ionicons name="search" size={40} color="#27272a" />
-            <Text style={s.hintText}>Никто не публикует такое имя прямо сейчас</Text>
+            <Text style={s.hintText}>{hasSynced ? 'Имя не найдено в реестре' : 'Реестр имён ещё не синхронизирован'}</Text>
+            <Text style={s.hintSubtext}>
+              {hasSynced ? 'Проверьте точное @имя собеседника.' : 'Проверьте подключение в разделе «Настройки → Сеть».'}
+            </Text>
           </View>
         ) : (
           <FlatList

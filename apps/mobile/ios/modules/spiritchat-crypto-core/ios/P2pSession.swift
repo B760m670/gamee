@@ -88,6 +88,12 @@ final class P2pSession {
     }
   }
 
+  func forgetListenAddress(_ address: String) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    listenAddresses.removeAll { $0 == address }
+  }
+
   func currentListenAddresses() -> [String] {
     stateLock.lock()
     defer { stateLock.unlock() }
@@ -266,12 +272,14 @@ final class P2pSession {
     switch event {
     case .listeningOn(let address):
       return ["type": "listeningOn", "address": address]
+    case .listenAddressExpired(let address):
+      return ["type": "listenAddressExpired", "address": address]
     case .peerDiscoveredLocally(let peerId):
       return ["type": "peerDiscoveredLocally", "peerId": peerId]
     case .peerConnected(let peerId):
       return ["type": "peerConnected", "peerId": peerId]
-    case .peerIdentified(let peerId):
-      return ["type": "peerIdentified", "peerId": peerId]
+    case .peerIdentified(let peerId, let supportsChainSync):
+      return ["type": "peerIdentified", "peerId": peerId, "supportsChainSync": supportsChainSync]
     case .peerDisconnected(let peerId):
       return ["type": "peerDisconnected", "peerId": peerId]
     case .dialFailed(let peerId, let reason):
@@ -382,8 +390,8 @@ final class P2pSession {
       ]
     case .usernameOwnerNotFound(let username):
       return ["type": "usernameOwnerNotFound", "username": username]
-    case .chainSyncCompleted(let height):
-      return ["type": "chainSyncCompleted", "height": height]
+    case .chainSyncCompleted(let peerId, let height):
+      return ["type": "chainSyncCompleted", "peerId": peerId, "height": height]
     case .chainSyncFailed(let peerId, let reason):
       return ["type": "chainSyncFailed", "peerId": peerId, "reason": reason]
     case .newBlockMined(let height):

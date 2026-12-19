@@ -38,7 +38,7 @@ async fn bob_resolves_alices_contact_card_from_the_dht() {
             tokio::select! {
                 Some(_) = alice.next_event() => {}
                 Some(event) = bob.next_event() => {
-                    if matches!(event, P2pEvent::PeerIdentified(p) if p == alice_peer_id) {
+                    if matches!(event, P2pEvent::PeerIdentified { peer: p, .. } if p == alice_peer_id) {
                         return;
                     }
                 }

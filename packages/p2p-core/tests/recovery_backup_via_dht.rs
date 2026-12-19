@@ -33,7 +33,7 @@ async fn a_fresh_install_recovers_the_published_backup_and_decrypts_it_with_the_
             tokio::select! {
                 Some(_) = new_install.next_event() => {}
                 Some(event) = old_install.next_event() => {
-                    if matches!(event, P2pEvent::PeerIdentified(_)) { return; }
+                    if matches!(event, P2pEvent::PeerIdentified { .. }) { return; }
                 }
             }
         }

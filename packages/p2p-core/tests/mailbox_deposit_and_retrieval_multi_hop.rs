@@ -133,7 +133,7 @@ async fn alice_deposits_and_retrieves_through_a_real_multi_hop_mesh() {
 
     let original_envelope = b"an already-encrypted envelope, routed through a real multi-hop path".to_vec();
     alice
-        .command(Command::DepositToMailbox { shared_material: SHARED_MATERIAL.to_vec(), envelope: original_envelope.clone() })
+        .command(Command::DepositToMailbox { first_hop_receipt: None, shared_material: SHARED_MATERIAL.to_vec(), envelope: original_envelope.clone() })
         .unwrap();
 
     // Collect every `MailboxDepositStored` any of the three relays reports

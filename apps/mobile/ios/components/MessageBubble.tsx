@@ -1,6 +1,5 @@
 import { memo } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
 import type { ChatMessage } from '../store/chat'
 import { VoiceNote } from './VoiceNote'
 import { MediaThumb } from './MediaThumb'
@@ -16,6 +15,14 @@ function formatTime(epochMs: number): string {
   const hh = d.getHours().toString().padStart(2, '0')
   const mm = d.getMinutes().toString().padStart(2, '0')
   return `${hh}:${mm}`
+}
+
+const sendStatusLabel: Record<ChatMessage['status'], string> = {
+  sending: 'Отправляется',
+  queued: 'В очереди',
+  relayAccepted: 'Принято ретранслятором',
+  peerAccepted: 'Принято нодой собеседника',
+  sent: 'Отправлено',
 }
 
 function MessageBubbleBase({ msg, onLongPress }: Props) {
@@ -41,14 +48,11 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
         )}
         <View style={[s.meta, isThumb && s.metaThumb]}>
           <Text style={s.time}>{formatTime(msg.at)}</Text>
-          {msg.outgoing ? (
-            msg.status === 'sending' || msg.status === 'queued' ? (
-              <Ionicons name="time-outline" size={13} color="rgba(255,255,255,0.7)" />
-            ) : (
-              <Ionicons name="checkmark" size={14} color="rgba(255,255,255,0.7)" />
-            )
-          ) : null}
+          {msg.outgoing ? <Text style={s.time}>{sendStatusLabel[msg.status]}</Text> : null}
         </View>
+        {msg.outgoing && msg.status === 'queued' && msg.queueReason ? (
+          <Text style={s.queueReason}>{msg.queueReason}</Text>
+        ) : null}
       </Pressable>
     </View>
   )
@@ -74,5 +78,6 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 10,
     paddingHorizontal: 6, paddingVertical: 2,
   },
+  queueReason: { width: '100%', color: 'rgba(255,255,255,0.8)', fontSize: 12 },
   time: { color: 'rgba(255,255,255,0.6)', fontSize: 11 },
 })

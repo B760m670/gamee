@@ -69,6 +69,7 @@ async fn dave_recovers_alices_deposit_from_the_dht_with_no_mix_path_to_the_relay
 
     alice
         .command(Command::DepositToMailbox {
+            first_hop_receipt: None,
             shared_material: SHARED_MATERIAL.to_vec(),
             envelope: b"an already-encrypted envelope, recovered purely via the DHT".to_vec(),
         })
@@ -105,7 +106,7 @@ async fn dave_recovers_alices_deposit_from_the_dht_with_no_mix_path_to_the_relay
         loop {
             tokio::select! {
                 Some(event) = dave.next_event() => {
-                    if matches!(event, P2pEvent::PeerIdentified(p) if p == relay_peer_id) { return; }
+                    if matches!(event, P2pEvent::PeerIdentified { peer: p, .. } if p == relay_peer_id) { return; }
                 }
                 Some(_) = relay.next_event() => {}
             }

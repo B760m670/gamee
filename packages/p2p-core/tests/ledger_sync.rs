@@ -273,7 +273,7 @@ async fn a_peer_that_missed_blocks_catches_up_via_request_chain_sync() {
                 Some(_) = alice.next_event() => {}
                 Some(event) = bob.next_event() => {
                     match event {
-                        P2pEvent::ChainSyncCompleted { height } => {
+                        P2pEvent::ChainSyncCompleted { height, .. } => {
                             assert_eq!(height, 2);
                             return;
                         }
@@ -306,4 +306,77 @@ async fn a_peer_that_missed_blocks_catches_up_via_request_chain_sync() {
     })
     .await
     .expect("bob never answered QueryUsernameOwner after sync");
+}
+
+#[tokio::test]
+async fn a_fresh_peer_syncs_past_the_first_block_batch() {
+    use spiritchat_ledger_core::{ChainStore, TARGET_BLOCK_TIME_SECS};
+
+    let source_dir = tempfile::tempdir().unwrap();
+    let client_dir = tempfile::tempdir().unwrap();
+    let source_path = source_dir.path().join("ledger.redb");
+    let last_height = 33; // One more than the client requests per batch.
+    let now = real_now();
+    let claimant = identity(42);
+    {
+        let mut store = ChainStore::open(&source_path).unwrap();
+        let genesis_timestamp = Block::genesis().header.timestamp;
+        for height in 1..=last_height {
+            let previous = store.tip_hash();
+            let transactions = if height == last_height {
+                vec![Transaction::new_claim(&claimant, "afterbatch", height, previous, [1; 8]).unwrap()]
+            } else {
+                vec![]
+            };
+            let difficulty = store.expected_difficulty().unwrap();
+            let target = expand_target(difficulty);
+            let mut header = BlockHeader {
+                version: 1,
+                height,
+                prev_hash: previous,
+                timestamp: genesis_timestamp + height * TARGET_BLOCK_TIME_SECS as u64,
+                tx_commitment: Block::compute_tx_commitment(&transactions),
+                difficulty_target: difficulty,
+                nonce: 0,
+                miner_public_key: [0; 32],
+            };
+            while !header.hash().meets_target(&target) {
+                header.nonce += 1;
+            }
+            store.try_apply(Block { header, transactions }, now).unwrap();
+        }
+    }
+
+    let mut source = P2pNode::spawn_with_bootstrap([31; 32], vec![], source_path).unwrap();
+    let mut client = P2pNode::spawn_with_bootstrap([32; 32], vec![], client_dir.path().join("ledger.redb")).unwrap();
+    let source_id = source.local_peer_id();
+    let address = tokio::time::timeout(WAIT_TIMEOUT, async {
+        while let Some(event) = source.next_event().await {
+            if let P2pEvent::ListeningOn(address) = event {
+                return address;
+            }
+        }
+        panic!("source event stream closed");
+    }).await.unwrap();
+    client.command(Command::Dial { peer: source_id, known_addresses: vec![address] }).unwrap();
+
+    tokio::time::timeout(WAIT_TIMEOUT, async {
+        while let Some(event) = client.next_event().await {
+            match event {
+                P2pEvent::ChainSyncCompleted { peer, height } if peer == source_id => {
+                    assert_eq!(height, last_height);
+                    client.command(Command::QueryUsernameOwner { username: "afterbatch".into() }).unwrap();
+                }
+                P2pEvent::UsernameOwnerResolved { username, owner_public_key, .. } => {
+                    assert_eq!(username, "afterbatch");
+                    assert_eq!(owner_public_key, claimant.public_key().to_bytes().to_vec());
+                    return;
+                }
+                P2pEvent::UsernameOwnerNotFound { .. } => panic!("search missed the second batch"),
+                P2pEvent::ChainSyncFailed { peer, reason } if peer == source_id => panic!("sync failed: {reason}"),
+                _ => {}
+            }
+        }
+        panic!("client event stream closed");
+    }).await.expect("fresh client never found the name in the second batch");
 }

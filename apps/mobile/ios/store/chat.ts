@@ -20,16 +20,9 @@ export interface ChatMessage {
   media?: ChatMedia
   /** Epoch milliseconds. */
   at: number
-  /**
-   * Only meaningful for `outgoing` messages — an incoming one is always
-   * `sent`. `queued` means the transport couldn't hand this off on its
-   * *last* attempt (peer unreachable right now) — not a permanent failure:
-   * there is no relay/mailbox server in this project, so "the recipient
-   * currently isn't reachable" is an expected, ordinary state, not an
-   * error. It stays queued and keeps retrying automatically (see
-   * ChatManager.swift) for as long as this device keeps running.
-   */
-  status: 'sending' | 'sent' | 'queued'
+  /** A transport acknowledgement does not imply the recipient read the message. */
+  status: 'sending' | 'sent' | 'queued' | 'relayAccepted' | 'peerAccepted'
+  queueReason?: string
 }
 
 export interface PeerInfo {
@@ -182,6 +175,16 @@ async function appendIncomingForInactive(
   await AsyncStorage.setItem(conversationsKey(fingerprint), JSON.stringify(next))
 }
 
+function applySendEvent(
+  message: ChatMessage,
+  event: Extract<ChatEvent, { type: 'messageSent' } | { type: 'messageFailed' }>,
+): ChatMessage {
+  if (message.localId !== event.localId) return message
+  if (event.type === 'messageFailed') return { ...message, status: 'queued', queueReason: event.reason }
+  const status = event.transport === 'mix' ? 'relayAccepted' : event.transport === 'direct' ? 'peerAccepted' : 'sent'
+  return { ...message, status, queueReason: undefined }
+}
+
 async function updateStatusForInactive(
   fingerprint: string,
   event: Extract<ChatEvent, { type: 'messageSent' } | { type: 'messageFailed' }>,
@@ -190,8 +193,7 @@ async function updateStatusForInactive(
   const raw = await AsyncStorage.getItem(key)
   if (!raw) return
   const list: ChatMessage[] = JSON.parse(raw)
-  const status: ChatMessage['status'] = event.type === 'messageSent' ? 'sent' : 'queued'
-  const next = list.map(m => (m.localId === event.localId ? { ...m, status } : m))
+  const next = list.map(message => applySendEvent(message, event))
   await AsyncStorage.setItem(key, JSON.stringify(next))
 }
 
@@ -443,8 +445,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // maps to the same UI state as "still sending," not an error.
     const list = get().messages[event.peerId]
     if (!list) return
-    const status: ChatMessage['status'] = event.type === 'messageSent' ? 'sent' : 'queued'
-    const next = list.map(m => (m.localId === event.localId ? { ...m, status } : m))
+    const next = list.map(message => applySendEvent(message, event))
     set(state => ({ messages: { ...state.messages, [event.peerId]: next } }))
     persistMessages(myFingerprint, event.peerId, next).catch(() => {})
   },
