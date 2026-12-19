@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { View, Text, ScrollView, Pressable, StyleSheet } from 'react-native'
+import { View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from 'expo-glass-effect'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   p2pIsReady,
+  p2pDial,
   p2pLocalPeerId,
   p2pLastStartupErrorDescription,
   p2pListenAddresses,
 } from '../../modules/spiritchat-crypto-core'
-import { useNetworkStore } from '../../store/network'
+import { useAccountNetwork } from '../../store/network'
 
 /**
  * What the network layer is actually doing — the screen that makes a
@@ -41,7 +42,7 @@ function classifyReachability(addresses: string[]): Reachability {
   // phones on mobile networks connect directly. Link-local (fe80::) and
   // loopback don't count; they never leave this link.
   const ipv6 = addresses.filter(
-    a => a.startsWith('/ip6/') && !a.startsWith('/ip6/::1') && !a.startsWith('/ip6/fe80'),
+    a => /^\/ip6\/[23][a-f0-9]{3}:/i.test(a),
   )
   if (ipv6.length > 0) return { kind: 'ipv6', addresses: ipv6 }
 
@@ -53,12 +54,12 @@ function classifyReachability(addresses: string[]): Reachability {
 const REACHABILITY_COPY: Record<Reachability['kind'], { label: string; detail: string; tone: 'good' | 'warn' | 'bad' }> = {
   ipv6: {
     label: 'Прямая связь (IPv6)',
-    detail: 'У устройства есть глобальный IPv6-адрес. Далёкий собеседник может соединиться напрямую, без посредников.',
+    detail: 'У устройства есть глобальный IPv6-адрес. Оператор или сетевой экран может ограничивать входящие подключения.',
     tone: 'good',
   },
   relayed: {
     label: 'Через ретранслятор',
-    detail: 'Прямого адреса нет, но зарезервирован канал через другой узел — далёкий собеседник дозвонится через него.',
+    detail: 'Узел зарезервировал канал для входящих соединений. Доступность канала извне ещё нужно проверить.',
     tone: 'good',
   },
   'local-only': {
@@ -79,11 +80,30 @@ export default function NetworkScreen() {
   const insets = useSafeAreaInsets()
   const router = useRouter()
 
-  const connectedPeers = useNetworkStore(s => s.connectedPeers)
-  const locallyDiscovered = useNetworkStore(s => s.locallyDiscovered)
-  const everConnected = useNetworkStore(s => s.everConnected)
-  const chainHeight = useNetworkStore(s => s.chainHeight)
-  const lastDialFailure = useNetworkStore(s => s.lastDialFailure)
+  const network = useAccountNetwork(s => s)
+  const { connectedPeers, ledgerPeers, knownMixRelays, locallyDiscovered, chainHeight, syncedAt,
+    lastSyncFailure, lastDialFailure } = network
+  const [relayAddress, setRelayAddress] = useState('')
+  const [dialMessage, setDialMessage] = useState<string | null>(null)
+  const [requestedPeer, setRequestedPeer] = useState<string | null>(null)
+
+  function connectToRelay() {
+    const address = relayAddress.trim()
+    const peerId = address.match(/\/p2p\/([1-9A-HJ-NP-Za-km-z]+)$/)?.[1]
+    if (!address.startsWith('/') || !peerId) {
+      setRequestedPeer(null)
+      setDialMessage('Укажите multiaddr, заканчивающийся на /p2p/PeerID.')
+      return
+    }
+    try {
+      p2pDial(peerId, [address])
+      setRequestedPeer(peerId)
+      setDialMessage(null)
+    } catch (error) {
+      setRequestedPeer(null)
+      setDialMessage(error instanceof Error ? error.message : 'Не удалось начать подключение.')
+    }
+  }
 
   // Read through the bridge rather than mirrored into the store: these are
   // synchronous native reads with no event to drive them, and a stale
@@ -128,18 +148,18 @@ export default function NetworkScreen() {
             label="Высота цепочки"
             value={chainHeight === null ? 'нет данных' : String(chainHeight)}
           />
-          <Text style={s.hint}>
-            Поиск по @username отвечает из локальной копии цепочки. Пока она не
-            синхронизирована с кем-то, чужое имя не найдётся.
-          </Text>
+          <Field label="Узлы SpiritChat" value={String(ledgerPeers.length)} />
+          <Field label="Связь с mix-ретрансляторами" value={String(knownMixRelays.filter(id => connectedPeers.includes(id)).length)} />
+          <Field label="Реестр имён" value={
+            syncedAt !== null ? 'Проверен по цепочке пира' : ledgerPeers.length ? 'Ожидает синхронизации' : 'Ожидает узел SpiritChat'
+          } />
+          {lastSyncFailure ? <Text style={s.hint}>Ошибка синхронизации — {lastSyncFailure}</Text> : null}
         </Section>
 
         <Section title={`Соединения (${connectedPeers.length})`}>
           {connectedPeers.length === 0 ? (
             <Text style={s.hint}>
-              {everConnected
-                ? 'Сейчас никого. Соединения были с момента запуска.'
-                : 'С момента запуска не соединились ни с кем. Сообщения уйдут в офлайн-доставку и будут ждать.'}
+              Нет активных соединений.
             </Text>
           ) : (
             connectedPeers.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)
@@ -159,6 +179,31 @@ export default function NetworkScreen() {
             {locallyDiscovered.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)}
           </Section>
         ) : null}
+
+        <Section title="Подключить известный узел">
+          <Text style={s.hint}>Введите адрес ноды SpiritChat, если автоматическое обнаружение не сработало.</Text>
+          <TextInput
+            accessibilityLabel="Адрес ноды SpiritChat"
+            style={s.addressInput}
+            placeholder="/dns4/host/tcp/4001/p2p/PeerID"
+            placeholderTextColor="#71717a"
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={relayAddress}
+            onChangeText={setRelayAddress}
+            onSubmitEditing={connectToRelay}
+          />
+          <Pressable onPress={connectToRelay} accessibilityRole="button">
+            <Text style={s.connectLabel}>Подключиться</Text>
+          </Pressable>
+          {dialMessage ? <Text style={s.hint}>{dialMessage}</Text> : null}
+          {requestedPeer ? <Text style={s.hint}>{
+            ledgerPeers.includes(requestedPeer) ? 'Узел SpiritChat подключён.'
+              : connectedPeers.includes(requestedPeer) ? 'Транспорт подключён. Проверяем протокол SpiritChat.'
+              : lastDialFailure?.peerId === requestedPeer ? lastDialFailure.reason
+              : 'Ожидаем соединения с узлом.'
+          }</Text> : null}
+        </Section>
 
         {lastDialFailure ? (
           <Section title="Последняя неудачная попытка">
@@ -223,5 +268,7 @@ const s = StyleSheet.create({
   rowValue:  { color: '#fff', fontSize: 16 },
   fieldLabel:{ color: 'rgba(255,255,255,0.45)', fontSize: 12 },
   mono:      { color: '#fff', fontSize: 12, fontFamily: 'Menlo' },
+  addressInput: { padding: 10, borderRadius: 8, backgroundColor: '#27272a', color: '#fff', fontSize: 16 },
+  connectLabel: { color: '#60a5fa', fontSize: 16, paddingVertical: 6 },
   hint:      { color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 18 },
 })

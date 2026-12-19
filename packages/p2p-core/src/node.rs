@@ -63,6 +63,10 @@ pub fn mix_dummy_traffic_interval_secs() -> u64 {
     MIX_DUMMY_TRAFFIC_INTERVAL.as_secs()
 }
 
+// Keep each inbound history response small on mobile, while continuing to
+// serve the larger protocol maximum to clients that already request it.
+const LEDGER_SYNC_REQUEST_BATCH: u64 = 32;
+
 /// The average per-hop delay this node uses for traffic *it originates*
 /// (dummy packets here; real deposits will use their own value once
 /// wired in a later phase) — mirrors `MIX_DUMMY_TRAFFIC_INTERVAL` in
@@ -229,9 +233,29 @@ impl P2pNode {
         listen_port: Option<u16>,
         ledger_data_dir: PathBuf,
     ) -> Result<Self> {
+        Self::spawn_configured(identity_seed, bootstrap_addresses, listen_port, ledger_data_dir, false)
+    }
+
+    /// Starts a standing node that also accepts Circuit Relay v2 reservations.
+    pub fn spawn_relay(
+        identity_seed: [u8; 32],
+        bootstrap_addresses: Vec<Multiaddr>,
+        listen_port: Option<u16>,
+        ledger_data_dir: PathBuf,
+    ) -> Result<Self> {
+        Self::spawn_configured(identity_seed, bootstrap_addresses, listen_port, ledger_data_dir, true)
+    }
+
+    fn spawn_configured(
+        identity_seed: [u8; 32],
+        bootstrap_addresses: Vec<Multiaddr>,
+        listen_port: Option<u16>,
+        ledger_data_dir: PathBuf,
+        serve_circuits: bool,
+    ) -> Result<Self> {
         let keypair = identity::keypair_from_seed(&identity_seed)?;
         let local_peer_id = keypair.public().to_peer_id();
-        let mut swarm = build_swarm(keypair)?;
+        let mut swarm = build_swarm(keypair, serve_circuits)?;
         let (mix_secret, mix_public) = mix::routing_keypair_from_seed(&identity_seed);
 
         let chain_store = ChainStore::open(&ledger_data_dir)?;
@@ -365,7 +389,7 @@ impl P2pNode {
     }
 }
 
-fn build_swarm(keypair: libp2p::identity::Keypair) -> Result<Swarm<Behaviour>> {
+fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool) -> Result<Swarm<Behaviour>> {
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
@@ -399,7 +423,7 @@ fn build_swarm(keypair: libp2p::identity::Keypair) -> Result<Swarm<Behaviour>> {
         .with_dns_config(libp2p::dns::ResolverConfig::cloudflare(), dns_resolver_opts())
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|err| P2pError::Setup(err.to_string()))?
-        .with_behaviour(behaviour::build)
+        .with_behaviour(|key, relay| behaviour::build(key, relay, serve_circuits))
         .map_err(|err| P2pError::Setup(err.to_string()))?
         .build();
     Ok(swarm)
@@ -523,11 +547,18 @@ fn now_unix() -> u64 {
 /// Tracks which outstanding DHT query or outbound request a given app-level
 /// action corresponds to, since libp2p answers them asynchronously via
 /// `SwarmEvent`s tagged only with an opaque `QueryId`/`OutboundRequestId`.
+type FirstHopReceipt = tokio::sync::oneshot::Sender<std::result::Result<(), String>>;
+type StampedMailboxDeposit = (mailbox::MailboxDeposit, Option<FirstHopReceipt>);
+
 #[derive(Default)]
 struct Pending {
     resolve_peer: HashMap<QueryId, PeerId>,
+    resolve_for_dial: HashMap<QueryId, PeerId>,
+    circuit_listener: Option<libp2p::core::transport::ListenerId>,
+    outbound_addresses: HashMap<PeerId, Multiaddr>,
     announce: std::collections::HashSet<QueryId>,
     envelope_send: HashMap<OutboundRequestId, PeerId>,
+    mailbox_receipts: HashMap<OutboundRequestId, FirstHopReceipt>,
     blob_fetch: HashMap<OutboundRequestId, (PeerId, Vec<u8>)>,
     resolve_username: HashMap<QueryId, String>,
     announce_username: HashMap<QueryId, String>,
@@ -535,7 +566,8 @@ struct Pending {
     chain_sync_tip: HashMap<OutboundRequestId, PeerId>,
     /// A `RequestChainSync`'s follow-up: waiting on a batch of blocks from
     /// `peer` after learning its tip is heavier than ours.
-    chain_sync_blocks: HashMap<OutboundRequestId, PeerId>,
+    chain_sync_blocks: HashMap<OutboundRequestId, ChainSyncBatch>,
+    ledger_peers: std::collections::HashSet<PeerId>,
     announce_contact_card: std::collections::HashSet<QueryId>,
     /// Keyed by the same `owner_identity_public_key` the original
     /// `Command::ResolveContactCard` was given, so the answering event can
@@ -733,6 +765,11 @@ fn mine(
     }
 }
 
+enum LocalBlob {
+    Reusable(Vec<u8>),
+    SingleUse(Vec<Vec<u8>>),
+}
+
 async fn run_event_loop(
     mut swarm: Swarm<Behaviour>,
     mut chain_store: ChainStore,
@@ -748,7 +785,7 @@ async fn run_event_loop(
     // Command::SetLocalBlob. Lives only in memory for the life of this
     // task — persisting them across restarts, if desired, is the app's
     // job (it already has the bytes; it just re-issues SetLocalBlob).
-    let mut local_blobs: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    let mut local_blobs: HashMap<Vec<u8>, LocalBlob> = HashMap::new();
     // Which currently-connected peers answer to which Sphinx routing
     // address (`mix::node_address_for`) — how a mix hop resolves a peeled
     // packet's `next_hop_address` back into someone it can actually dial.
@@ -792,7 +829,7 @@ async fn run_event_loop(
     // stamped deposit back here so the event loop itself can pick a mix
     // path and send it — mining must never share a thread with the async
     // loop driving the swarm.
-    let (deposit_tx, mut deposit_rx) = mpsc::unbounded_channel::<mailbox::MailboxDeposit>();
+    let (deposit_tx, mut deposit_rx) = mpsc::unbounded_channel::<StampedMailboxDeposit>();
     // Not-yet-mined @username claims this node knows about (submitted
     // locally or received over gossip) — never persisted, matching every
     // other in-memory-only piece of state in this crate; a mempool only
@@ -804,16 +841,12 @@ async fn run_event_loop(
     let (mining_result_tx, mut mining_result_rx) = mpsc::unbounded_channel::<(u64, Block)>();
     let mut mining = Mining::new(mining_result_tx);
 
-    // A put_record/get_record issued before this node has connected to
-    // *anyone* fails immediately with "the quorum failed; needed 1 peers"
-    // — Kademlia has nobody to even ask yet, since connecting to the
-    // public DHT's bootstrap nodes (DNS resolution + handshake) takes real
-    // wall-clock time after spawn, especially on a slow/lossy mobile
-    // connection. Rather than surface that as a user-facing error the
-    // first time a screen touches the DHT moments after launch, hold such
-    // commands here and replay them once the first connection lands.
-    let mut dht_ready = false;
-    let mut deferred_commands: Vec<Command> = Vec::new();
+    // IPFS peers can answer relay discovery. SpiritChat records must
+    // wait for Identify to populate the separate private routing table.
+    let mut public_dht_ready = false;
+    let mut private_dht_ready = false;
+    let mut deferred_public_commands: Vec<Command> = Vec::new();
+    let mut deferred_private_commands: Vec<Command> = Vec::new();
 
     loop {
         tokio::select! {
@@ -827,8 +860,10 @@ async fn run_event_loop(
                 if matches!(command, Command::Shutdown) {
                     break;
                 }
-                if !dht_ready && needs_dht_peer(&command) {
-                    deferred_commands.push(command);
+                if !public_dht_ready && matches!(command, Command::AnnouncePublicRelay | Command::DiscoverPublicRelays) {
+                    deferred_public_commands.push(command);
+                } else if !private_dht_ready && needs_private_dht_peer(&command) {
+                    deferred_private_commands.push(command);
                 } else {
                     handle_command(&mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining, &known_mix_relays, &known_mix_routing_keys, local_peer_id, mix_public, &deposit_tx, &mut mix_dummy_traffic_active, &events, command);
                 }
@@ -843,11 +878,34 @@ async fn run_event_loop(
                     if !own_listen_addresses.contains(address) {
                         own_listen_addresses.push(address.clone());
                         addresses_dirty = true;
+                        if swarm.behaviour().circuit_relay.as_ref().is_some() && is_publishable(address) {
+                            swarm.add_external_address(address.clone());
+                        }
                     }
                 }
-                if !dht_ready && matches!(swarm_event, SwarmEvent::ConnectionEstablished { .. }) {
-                    dht_ready = true;
-                    for command in deferred_commands.drain(..) {
+                if let SwarmEvent::ExpiredListenAddr { address, .. } = &swarm_event {
+                    own_listen_addresses.retain(|known| known != address);
+                    swarm.remove_external_address(address);
+                    let _ = events.send(P2pEvent::ListenAddressExpired(address.clone()));
+                    addresses_dirty = true;
+                }
+                if let SwarmEvent::ListenerClosed { listener_id, addresses, reason } = &swarm_event {
+                    own_listen_addresses.retain(|known| !addresses.contains(known));
+                    addresses_dirty = true;
+                    for address in addresses {
+                        swarm.remove_external_address(address);
+                        let _ = events.send(P2pEvent::ListenAddressExpired(address.clone()));
+                    }
+                    if pending.circuit_listener == Some(*listener_id) {
+                        pending.circuit_listener = None;
+                        if let Err(error) = reason {
+                            let _ = events.send(P2pEvent::RelayReservationFailed { reason: error.to_string() });
+                        }
+                    }
+                }
+                if !public_dht_ready && matches!(swarm_event, SwarmEvent::ConnectionEstablished { .. }) {
+                    public_dht_ready = true;
+                    for command in deferred_public_commands.drain(..) {
                         handle_command(&mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining, &known_mix_relays, &known_mix_routing_keys, local_peer_id, mix_public, &deposit_tx, &mut mix_dummy_traffic_active, &events, command);
                     }
                     // First DHT contact = first moment standing-relay
@@ -859,11 +917,23 @@ async fn run_event_loop(
                     let query_id = swarm.behaviour_mut().kad_public.get_providers(public_relay::provider_key());
                     pending.discover_public_relays.insert(query_id);
                 }
+                let identified_private_peer = matches!(
+                    &swarm_event,
+                    SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received { info, .. }))
+                        if info.protocols.contains(&behaviour::PRIVATE_DHT_PROTOCOL)
+                            && info.listen_addrs.iter().any(is_publishable)
+                );
                 handle_swarm_event(
-                    &mut swarm, &mut chain_store, &mut pending, &local_blobs, &mut mempool, &mut mining,
+                    &mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining,
                     &mut known_mix_relays, &mut known_mix_routing_keys, &mut mailbox_store, &mix_secret, mix_public, &mix_forward_tx,
                     &events, swarm_event,
                 );
+                if !private_dht_ready && identified_private_peer {
+                    private_dht_ready = true;
+                    for command in deferred_private_commands.drain(..) {
+                        handle_command(&mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining, &known_mix_relays, &known_mix_routing_keys, local_peer_id, mix_public, &deposit_tx, &mut mix_dummy_traffic_active, &events, command);
+                    }
+                }
             }
             Some((next_peer, mix_message)) = mix_forward_rx.recv() => {
                 // The Poisson delay this Forward's own Sphinx header
@@ -879,10 +949,10 @@ async fn run_event_loop(
             }
             _ = address_publish_debounce.tick() => {
                 // The coalesced publish for a burst of `NewListenAddr`.
-                // Gated on `dht_ready` because a put with no connected peer
+                // Gated on private DHT readiness because a put with no connected peer
                 // resolves to nothing; the flag stays set, so it goes out on
                 // a later tick once there is somewhere to put it.
-                if addresses_dirty && dht_ready {
+                if addresses_dirty && private_dht_ready {
                     announce_own_addresses(&mut swarm, &mut pending, &own_listen_addresses);
                     addresses_dirty = false;
                 }
@@ -892,7 +962,7 @@ async fn run_event_loop(
                 // the put on `NewListenAddr` alone would go stale. Skipped
                 // entirely until the DHT is actually reachable, since a
                 // put with no connected peer resolves to nothing.
-                if dht_ready {
+                if private_dht_ready {
                     announce_own_addresses(&mut swarm, &mut pending, &own_listen_addresses);
                 }
             }
@@ -903,16 +973,28 @@ async fn run_event_loop(
                 // known) — once it can, standing relays add nothing the
                 // gossip directory isn't already providing.
                 let can_originate = known_mix_relays.values().any(|peer| known_mix_routing_keys.contains_key(peer));
-                if dht_ready && !can_originate {
+                if public_dht_ready && !can_originate {
                     let query_id = swarm.behaviour_mut().kad_public.get_providers(public_relay::provider_key());
                     pending.discover_public_relays.insert(query_id);
                 }
             }
-            Some(deposit) = deposit_rx.recv() => {
+            Some((deposit, receipt)) = deposit_rx.recv() => {
                 // The blocking PoW mining `Command::DepositToMailbox`
                 // kicked off has finished — now pick a path and actually
                 // send it into the mix.
-                send_mailbox_deposit(&mut swarm, &known_mix_relays, &known_mix_routing_keys, mix_public, deposit, &events);
+                match send_mailbox_deposit(&mut swarm, &known_mix_relays, &known_mix_routing_keys, mix_public, deposit) {
+                    Ok(request_id) => {
+                        if let Some(receipt) = receipt {
+                            pending.mailbox_receipts.insert(request_id, receipt);
+                        }
+                    }
+                    Err(reason) => {
+                        if let Some(receipt) = receipt {
+                            let _ = receipt.send(Err(reason.into()));
+                        }
+                        let _ = events.send(P2pEvent::MixForwardFailed { reason: reason.into() });
+                    }
+                }
             }
             Some((generation, block)) = mining_result_rx.recv() => {
                 let is_current = mining.active.as_ref().map(|state| state.generation) == Some(generation);
@@ -943,11 +1025,8 @@ async fn run_event_loop(
     }
 }
 
-/// Whether `command` needs at least one connected peer to have any real
-/// chance of succeeding — the commands that go straight to Kademlia's
-/// `put_record`/`get_record`. Dialing itself is excluded: it's how a
-/// connection gets made in the first place, so it must never be deferred.
-fn needs_dht_peer(command: &Command) -> bool {
+/// SpiritChat record queries need a peer in the private DHT.
+fn needs_private_dht_peer(command: &Command) -> bool {
     matches!(
         command,
         Command::ResolvePeerAddresses { .. }
@@ -960,8 +1039,6 @@ fn needs_dht_peer(command: &Command) -> bool {
             | Command::ResolveAvatarPointer { .. }
             | Command::AnnounceRecoveryBackup { .. }
             | Command::ResolveRecoveryBackup { .. }
-            | Command::AnnouncePublicRelay
-            | Command::DiscoverPublicRelays
     )
 }
 
@@ -974,37 +1051,33 @@ fn handle_command(
     swarm: &mut Swarm<Behaviour>,
     chain_store: &mut ChainStore,
     pending: &mut Pending,
-    local_blobs: &mut HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     mempool: &mut HashMap<Hash32, Transaction>,
     mining: &mut Mining,
     known_mix_relays: &HashMap<NodeAddressBytes, PeerId>,
     known_mix_routing_keys: &HashMap<PeerId, PublicKey>,
     local_peer_id: PeerId,
     mix_public: PublicKey,
-    deposit_tx: &mpsc::UnboundedSender<mailbox::MailboxDeposit>,
+    deposit_tx: &mpsc::UnboundedSender<StampedMailboxDeposit>,
     mix_dummy_traffic_active: &mut bool,
     events: &mpsc::UnboundedSender<P2pEvent>,
     command: Command,
 ) {
     match command {
         Command::Dial { peer, known_addresses } => {
-            for addr in &known_addresses {
-                swarm.behaviour_mut().kad.add_address(&peer, addr.clone());
+            if swarm.is_connected(&peer) {
+                return;
             }
-            let opts = if known_addresses.is_empty() {
-                peer.into()
+            if known_addresses.is_empty() {
+                if !pending.resolve_for_dial.values().any(|&active| active == peer) {
+                    let query = swarm.behaviour_mut().kad.get_record(rendezvous::record_key_for(&peer));
+                    pending.resolve_for_dial.insert(query, peer);
+                }
             } else {
-                libp2p::swarm::dial_opts::DialOpts::peer_id(peer)
-                    .addresses(known_addresses)
-                    .build()
-            };
-            // A synchronous rejection here (malformed opts, already
-            // dialing) is the only case this crate can report immediately
-            // — everything else surfaces later as
-            // SwarmEvent::OutgoingConnectionError, handled in
-            // handle_swarm_event.
-            if let Err(err) = swarm.dial(opts) {
-                let _ = events.send(P2pEvent::DialFailed { peer: Some(peer), reason: err.to_string() });
+                for address in &known_addresses {
+                    swarm.behaviour_mut().kad.add_address(&peer, address.clone());
+                }
+                dial_peer(swarm, peer, known_addresses, events);
             }
         }
 
@@ -1043,20 +1116,25 @@ fn handle_command(
 
         Command::ReserveRelaySlot { relay_address } => {
             let circuit_addr = relay_address.with(Protocol::P2pCircuit);
-            // A successful reservation surfaces later as
-            // P2pEvent::ListeningOn (a NewListenAddr with a /p2p-circuit
-            // suffix); a *rejected* reservation (the relay refuses, the
-            // circuit drops) surfaces as ListenerClosed, which — like
-            // ListenerError — this crate does not yet translate into a
-            // P2pEvent. Only the synchronous, immediate failure case
-            // (malformed address) is reported here.
-            if let Err(err) = swarm.listen_on(circuit_addr) {
-                let _ = events.send(P2pEvent::RelayReservationFailed { reason: err.to_string() });
+            // Success reports a /p2p-circuit listen address asynchronously.
+            match swarm.listen_on(circuit_addr) {
+                Ok(listener) => {
+                    if let Some(previous) = pending.circuit_listener.replace(listener) {
+                        swarm.remove_listener(previous);
+                    }
+                }
+                Err(error) => {
+                    let _ = events.send(P2pEvent::RelayReservationFailed { reason: error.to_string() });
+                }
             }
         }
 
         Command::SetLocalBlob { id, bytes } => {
-            local_blobs.insert(id, bytes);
+            local_blobs.insert(id, LocalBlob::Reusable(bytes));
+        }
+
+        Command::SetSingleUseBlobs { id, values } => {
+            local_blobs.insert(id, LocalBlob::SingleUse(values));
         }
 
         Command::ClearLocalBlob { id } => {
@@ -1142,7 +1220,7 @@ fn handle_command(
             pending.discover_public_relays.insert(query_id);
         }
 
-        Command::DepositToMailbox { shared_material, envelope } => {
+        Command::DepositToMailbox { shared_material, envelope, first_hop_receipt } => {
             let deposit_tx = deposit_tx.clone();
             // Mining the PoW stamp is pure CPU grinding — same reasoning
             // as the ledger's own mining loop for never running it on the
@@ -1151,7 +1229,7 @@ fn handle_command(
                 let deposited_at = mailbox::now_unix();
                 let tag = mailbox::mailbox_tag(&shared_material, mailbox::epoch_for(deposited_at));
                 let pow_nonce = mailbox::mine_stamp(&tag, &envelope, deposited_at);
-                let _ = deposit_tx.send(mailbox::MailboxDeposit { tag, envelope, deposited_at, pow_nonce });
+                let _ = deposit_tx.send((mailbox::MailboxDeposit { tag, envelope, deposited_at, pow_nonce }, first_hop_receipt));
             });
         }
 
@@ -1203,10 +1281,7 @@ fn handle_command(
             }
         }
 
-        Command::RequestChainSync { peer } => {
-            let request_id = swarm.behaviour_mut().ledger_sync.send_request(&peer, ChainSyncRequest::GetTip);
-            pending.chain_sync_tip.insert(request_id, peer);
-        }
+        Command::RequestChainSync { peer } => request_chain_sync(swarm, pending, peer),
 
         Command::QueryChainTip => {
             let _ = events.send(P2pEvent::ChainTipChanged {
@@ -1287,7 +1362,7 @@ fn handle_swarm_event(
     swarm: &mut Swarm<Behaviour>,
     chain_store: &mut ChainStore,
     pending: &mut Pending,
-    local_blobs: &HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     mempool: &mut HashMap<Hash32, Transaction>,
     mining: &mut Mining,
     known_mix_relays: &mut HashMap<NodeAddressBytes, PeerId>,
@@ -1310,7 +1385,12 @@ fn handle_swarm_event(
         // would have the app layer re-run its own on-connect work (a
         // ledger sync request per event, in `_layout.tsx`) for a peer it
         // was already connected to.
-        SwarmEvent::ConnectionEstablished { peer_id, num_established, .. } => {
+        SwarmEvent::ConnectionEstablished { peer_id, num_established, endpoint, .. } => {
+            if let libp2p::core::ConnectedPoint::Dialer { address, .. } = endpoint {
+                if !address.iter().any(|protocol| matches!(protocol, Protocol::P2pCircuit)) {
+                    pending.outbound_addresses.insert(peer_id, address);
+                }
+            }
             known_mix_relays.insert(mix::node_address_for(&peer_id.to_bytes()), peer_id);
             if num_established.get() == 1 {
                 let _ = events.send(P2pEvent::PeerConnected(peer_id));
@@ -1331,13 +1411,19 @@ fn handle_swarm_event(
         // switching networks produces the same shape.
         SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
             if num_established == 0 {
+                pending.ledger_peers.remove(&peer_id);
+                pending.outbound_addresses.remove(&peer_id);
                 known_mix_relays.remove(&mix::node_address_for(&peer_id.to_bytes()));
                 let _ = events.send(P2pEvent::PeerDisconnected(peer_id));
             }
         }
 
         SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
-            let _ = events.send(P2pEvent::DialFailed { peer: peer_id, reason: error.to_string() });
+            // DCUtR can fail to upgrade a perfectly usable relay circuit.
+            // A second dial failing does not mean we lost the first connection.
+            if !peer_id.is_some_and(|peer| swarm.is_connected(&peer)) {
+                let _ = events.send(P2pEvent::DialFailed { peer: peer_id, reason: error.to_string() });
+            }
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::Mdns(mdns_event)) => {
@@ -1345,7 +1431,7 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::Kad(kad_event)) => {
-            handle_kad_event(pending, events, kad_event);
+            handle_kad_event(swarm, pending, events, kad_event);
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::KadPublic(kad_event)) => {
@@ -1379,6 +1465,10 @@ fn handle_swarm_event(
                 .protocols
                 .iter()
                 .any(|protocol| *protocol == behaviour::PRIVATE_DHT_PROTOCOL);
+            let relay_address = info.listen_addrs.iter().find(|address| {
+                is_publishable(address) && address.iter().any(|protocol| matches!(protocol, Protocol::Tcp(_)))
+                    && !address.iter().any(|protocol| matches!(protocol, Protocol::P2pCircuit))
+            }).cloned();
             for addr in info.listen_addrs {
                 // A peer's own loopback is not an address to us — see
                 // `is_publishable` for the dials this was producing.
@@ -1390,7 +1480,26 @@ fn handle_swarm_event(
                 }
                 swarm.behaviour_mut().kad_public.add_address(&peer_id, addr);
             }
-            let _ = events.send(P2pEvent::PeerIdentified(peer_id));
+            let supports_chain_sync = info.protocols.contains(&ledger::CHAIN_SYNC_PROTOCOL);
+            let supports_circuits = info.protocols.iter().any(|p| p.as_ref() == "/libp2p/circuit/relay/0.2.0/hop");
+            if supports_chain_sync && supports_circuits && pending.circuit_listener.is_none()
+                && swarm.behaviour().circuit_relay.as_ref().is_none()
+            {
+                if let Some(address) = pending.outbound_addresses.get(&peer_id).cloned().or(relay_address) {
+                    if let Ok(relay_address) = address.with_p2p(peer_id) {
+                        match swarm.listen_on(relay_address.with(Protocol::P2pCircuit)) {
+                            Ok(listener) => { pending.circuit_listener = Some(listener); }
+                            Err(error) => {
+                                let _ = events.send(P2pEvent::RelayReservationFailed { reason: error.to_string() });
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = events.send(P2pEvent::PeerIdentified { peer: peer_id, supports_chain_sync });
+            if supports_chain_sync && swarm.is_connected(&peer_id) && pending.ledger_peers.insert(peer_id) {
+                request_chain_sync(swarm, pending, peer_id);
+            }
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::Envelope(envelope_event)) => {
@@ -1402,7 +1511,7 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::Mix(mix_event)) => {
-            handle_mix_event(swarm, known_mix_relays, known_mix_routing_keys, mailbox_store, mix_secret, mix_public, mix_forward_tx, events, mix_event);
+            handle_mix_event(swarm, &mut pending.mailbox_receipts, known_mix_relays, known_mix_routing_keys, mailbox_store, mix_secret, mix_public, mix_forward_tx, events, mix_event);
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::LedgerGossip(gossip_event)) => {
@@ -1425,8 +1534,17 @@ fn handle_mdns_event(
     match event {
         libp2p::mdns::Event::Discovered(discovered) => {
             for (peer, addr) in discovered {
-                swarm.behaviour_mut().kad.add_address(&peer, addr);
+                swarm.behaviour_mut().kad.add_address(&peer, addr.clone());
                 let _ = events.send(P2pEvent::PeerDiscoveredLocally(peer));
+                let options = libp2p::swarm::dial_opts::DialOpts::peer_id(peer)
+                    .condition(libp2p::swarm::dial_opts::PeerCondition::DisconnectedAndNotDialing)
+                    .addresses(vec![addr])
+                    .build();
+                if let Err(error) = swarm.dial(options) {
+                    if !matches!(error, libp2p::swarm::DialError::DialPeerConditionFalse(_)) {
+                        let _ = events.send(P2pEvent::DialFailed { peer: Some(peer), reason: error.to_string() });
+                    }
+                }
             }
         }
         libp2p::mdns::Event::Expired(_) => {}
@@ -1501,7 +1619,26 @@ fn handle_public_kad_event(
     }
 }
 
+fn dial_peer(
+    swarm: &mut Swarm<Behaviour>,
+    peer: PeerId,
+    addresses: Vec<Multiaddr>,
+    events: &mpsc::UnboundedSender<P2pEvent>,
+) {
+    let options = if addresses.is_empty() {
+        peer.into()
+    } else {
+        libp2p::swarm::dial_opts::DialOpts::peer_id(peer).addresses(addresses).build()
+    };
+    if let Err(error) = swarm.dial(options) {
+        if !matches!(error, libp2p::swarm::DialError::DialPeerConditionFalse(_)) {
+            let _ = events.send(P2pEvent::DialFailed { peer: Some(peer), reason: error.to_string() });
+        }
+    }
+}
+
 fn handle_kad_event(
+    swarm: &mut Swarm<Behaviour>,
     pending: &mut Pending,
     events: &mpsc::UnboundedSender<P2pEvent>,
     event: kad::Event,
@@ -1512,7 +1649,13 @@ fn handle_kad_event(
 
     match result {
         QueryResult::GetRecord(Ok(GetRecordOk::FoundRecord(found))) => {
-            if let Some(peer) = pending.resolve_peer.remove(&id) {
+            if let Some(peer) = pending.resolve_for_dial.remove(&id) {
+                if !swarm.is_connected(&peer) {
+                    let addresses = rendezvous::decode_addresses(&found.record.value)
+                        .into_iter().filter(is_publishable).collect();
+                    dial_peer(swarm, peer, addresses, events);
+                }
+            } else if let Some(peer) = pending.resolve_peer.remove(&id) {
                 let addresses = rendezvous::decode_addresses(&found.record.value);
                 let _ = events.send(P2pEvent::PeerAddressesResolved { peer, addresses });
             } else if let Some(username) = pending.resolve_username.remove(&id) {
@@ -1543,7 +1686,11 @@ fn handle_kad_event(
             }
         }
         QueryResult::GetRecord(Err(_)) => {
-            if let Some(peer) = pending.resolve_peer.remove(&id) {
+            if let Some(peer) = pending.resolve_for_dial.remove(&id) {
+                if !swarm.is_connected(&peer) {
+                    dial_peer(swarm, peer, Vec::new(), events);
+                }
+            } else if let Some(peer) = pending.resolve_peer.remove(&id) {
                 let _ = events.send(P2pEvent::PeerAddressResolutionFailed { peer });
             } else if let Some(username) = pending.resolve_username.remove(&id) {
                 let _ = events.send(P2pEvent::UsernameResolutionFailed { username });
@@ -1631,15 +1778,24 @@ fn handle_envelope_event(
 fn handle_blob_event(
     swarm: &mut Swarm<Behaviour>,
     pending: &mut Pending,
-    local_blobs: &HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     events: &mpsc::UnboundedSender<P2pEvent>,
     event: request_response::Event<Vec<u8>, BlobResponse>,
 ) {
     match event {
         request_response::Event::Message { message, .. } => match message {
             request_response::Message::Request { request: id, channel, .. } => {
-                let response = match local_blobs.get(&id) {
-                    Some(bytes) => BlobResponse::Found(bytes.clone()),
+                let response = match local_blobs.get_mut(&id) {
+                    Some(LocalBlob::Reusable(bytes)) => BlobResponse::Found(bytes.clone()),
+                    Some(LocalBlob::SingleUse(pool)) => match pool.pop() {
+                        Some(bytes) => {
+                            if pool.is_empty() {
+                                let _ = events.send(P2pEvent::SingleUseBlobsExhausted { id });
+                            }
+                            BlobResponse::Found(bytes)
+                        }
+                        None => BlobResponse::NotFound,
+                    },
                     None => BlobResponse::NotFound,
                 };
                 let _ = swarm.behaviour_mut().blob.send_response(channel, response);
@@ -1682,6 +1838,7 @@ fn handle_blob_event(
 #[allow(clippy::too_many_arguments)]
 fn handle_mix_event(
     swarm: &mut Swarm<Behaviour>,
+    mailbox_receipts: &mut HashMap<OutboundRequestId, FirstHopReceipt>,
     known_mix_relays: &HashMap<NodeAddressBytes, PeerId>,
     known_mix_routing_keys: &mut HashMap<PeerId, PublicKey>,
     mailbox_store: &mut mailbox::MailboxStore,
@@ -1824,9 +1981,16 @@ fn handle_mix_event(
                     }
                 }
             }
-            request_response::Message::Response { .. } => {}
+            request_response::Message::Response { request_id, .. } => {
+                if let Some(receipt) = mailbox_receipts.remove(&request_id) {
+                    let _ = receipt.send(Ok(()));
+                }
+            }
         },
-        request_response::Event::OutboundFailure { error, .. } => {
+        request_response::Event::OutboundFailure { request_id, error, .. } => {
+            if let Some(receipt) = mailbox_receipts.remove(&request_id) {
+                let _ = receipt.send(Err(error.to_string()));
+            }
             let _ = events.send(P2pEvent::MixForwardFailed { reason: error.to_string() });
         }
         _ => {}
@@ -2013,18 +2177,15 @@ fn send_mailbox_deposit(
     known_mix_routing_keys: &HashMap<PeerId, PublicKey>,
     mix_public: PublicKey,
     deposit: mailbox::MailboxDeposit,
-    events: &mpsc::UnboundedSender<P2pEvent>,
-) {
+) -> std::result::Result<OutboundRequestId, &'static str> {
     let mut rng = rand::thread_rng();
     let Some(hops) = build_mix_path_to_tag(&deposit.tag, known_mix_relays, known_mix_routing_keys, &mut rng) else {
-        let _ = events.send(P2pEvent::MixForwardFailed { reason: "no mix relay is currently known and reachable".into() });
-        return;
+        return Err("no mix relay is currently known and reachable");
     };
     let first_hop_peer = hops[0].1;
 
     let Some(payload) = frame_mailbox_deposit(&deposit) else {
-        let _ = events.send(P2pEvent::MixForwardFailed { reason: "failed to encode the mailbox deposit".into() });
-        return;
+        return Err("failed to encode the mailbox deposit");
     };
     let path: Vec<mix::MixHop> = hops.iter().map(|&(address, _, public_key)| mix::MixHop { address, public_key }).collect();
     // The destination address/identifier a Sphinx packet's final hop
@@ -2034,12 +2195,11 @@ fn send_mailbox_deposit(
     let destination_address = DestinationAddressBytes::from_bytes(rng.gen());
     let identifier = rng.gen();
     let Ok(packet) = mix::build_packet(&payload, &path, destination_address, identifier, MIX_DUMMY_TRAFFIC_HOP_DELAY) else {
-        let _ = events.send(P2pEvent::MixForwardFailed { reason: "failed to build the deposit's Sphinx packet".into() });
-        return;
+        return Err("failed to build the deposit's Sphinx packet");
     };
 
     let message = MixMessage { packet_bytes: packet.to_bytes(), sender_routing_public_key: mix_public.to_bytes() };
-    swarm.behaviour_mut().mix.send_request(&first_hop_peer, message);
+    Ok(swarm.behaviour_mut().mix.send_request(&first_hop_peer, message))
 }
 
 /// Asks whichever relay ends up as a real, up-to-`MIX_PATH_HOPS`-long
@@ -2283,7 +2443,7 @@ fn handle_ledger_sync_event(
             }
         },
         request_response::Event::OutboundFailure { request_id, error, .. } => {
-            if let Some(peer) = pending.chain_sync_tip.remove(&request_id).or_else(|| pending.chain_sync_blocks.remove(&request_id)) {
+            if let Some(peer) = pending.chain_sync_tip.remove(&request_id).or_else(|| pending.chain_sync_blocks.remove(&request_id).map(|batch| batch.peer)) {
                 let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: error.to_string() });
             }
         }
@@ -2330,6 +2490,35 @@ fn build_chain_sync_response(chain_store: &ChainStore, request: ChainSyncRequest
     }
 }
 
+struct ChainSyncBatch {
+    peer: PeerId,
+    from_height: u64,
+    count: u32,
+    target_height: u64,
+}
+
+fn request_chain_sync(swarm: &mut Swarm<Behaviour>, pending: &mut Pending, peer: PeerId) {
+    if pending.chain_sync_tip.values().any(|&active| active == peer)
+        || pending.chain_sync_blocks.values().any(|batch| batch.peer == peer)
+    {
+        return;
+    }
+    let id = swarm.behaviour_mut().ledger_sync.send_request(&peer, ChainSyncRequest::GetTip);
+    pending.chain_sync_tip.insert(id, peer);
+}
+
+fn request_chain_sync_batch(
+    swarm: &mut Swarm<Behaviour>,
+    pending: &mut Pending,
+    peer: PeerId,
+    from_height: u64,
+    target_height: u64,
+) {
+    let count = (target_height - from_height + 1).min(LEDGER_SYNC_REQUEST_BATCH) as u32;
+    let id = swarm.behaviour_mut().ledger_sync.send_request(&peer, ChainSyncRequest::GetBlocks { from_height, count });
+    pending.chain_sync_blocks.insert(id, ChainSyncBatch { peer, from_height, count, target_height });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_chain_sync_response(
     swarm: &mut Swarm<Behaviour>,
@@ -2343,56 +2532,59 @@ fn handle_chain_sync_response(
 ) {
     if let Some(peer) = pending.chain_sync_tip.remove(&request_id) {
         let ChainSyncResponse::Tip { height, cumulative_work, .. } = response else {
-            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer gave a malformed tip response".to_string() });
+            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer gave a malformed tip response".into() });
             return;
         };
-        if cumulative_work <= chain_store.tip_cumulative_work() {
-            // Our own chain is already at least as heavy — nothing to
-            // catch up on.
-            let _ = events.send(P2pEvent::ChainSyncCompleted { height: chain_store.tip_height() });
-            return;
+        let local_height = chain_store.tip_height();
+        if !cumulative_work.is_finite() || cumulative_work < 0.0 {
+            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer gave invalid chain work".into() });
+        } else if cumulative_work <= chain_store.tip_cumulative_work() {
+            let _ = events.send(P2pEvent::ChainSyncCompleted { peer, height: local_height });
+        } else if height <= local_height {
+            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "a heavier fork cannot be synced as an extension".into() });
+        } else {
+            request_chain_sync_batch(swarm, pending, peer, local_height + 1, height);
         }
-        let from_height = chain_store.tip_height() + 1;
-        let count = (height - chain_store.tip_height()).min(ledger::MAX_SYNC_BATCH as u64) as u32;
-        let request_id = swarm.behaviour_mut().ledger_sync.send_request(&peer, ChainSyncRequest::GetBlocks { from_height, count });
-        pending.chain_sync_blocks.insert(request_id, peer);
         return;
     }
 
-    if let Some(peer) = pending.chain_sync_blocks.remove(&request_id) {
-        match response {
-            ChainSyncResponse::Blocks(blocks) => {
-                let tip_before = chain_store.tip_hash();
-                for block in blocks {
-                    // Applied one at a time, in the order the peer sent
-                    // them (ascending height) — `try_apply` rejects a
-                    // block whose parent it hasn't seen yet, so an
-                    // out-of-order or gappy batch simply stops making
-                    // progress rather than corrupting anything.
-                    for tx in &block.transactions {
-                        mempool.remove(&tx.id());
-                    }
-                    if let Err(err) = chain_store.try_apply(block, now_unix()) {
-                        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: err.to_string() });
-                        return;
-                    }
-                }
-                let _ = events.send(P2pEvent::ChainTipChanged {
-                    height: chain_store.tip_height(),
-                    hash: format!("{}", chain_store.tip_hash()),
-                });
-                let _ = events.send(P2pEvent::ChainSyncCompleted { height: chain_store.tip_height() });
-                if chain_store.tip_hash() != tip_before {
-                    mining.restart_if_active(chain_store, mempool);
-                }
-            }
-            _ => {
-                let _ = events.send(P2pEvent::ChainSyncFailed {
-                    peer,
-                    reason: "peer had no blocks available for this range".to_string(),
-                });
-            }
+    let Some(batch) = pending.chain_sync_blocks.remove(&request_id) else { return };
+    let peer = batch.peer;
+    let ChainSyncResponse::Blocks(blocks) = response else {
+        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer had no blocks available for this range".into() });
+        return;
+    };
+    if blocks.len() != batch.count as usize || blocks.iter().enumerate().any(|(index, block)| {
+        block.header.height != batch.from_height + index as u64
+    }) {
+        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer returned an incomplete or unordered block range".into() });
+        return;
+    }
+    let tip_before = chain_store.tip_hash();
+    let result = blocks.into_iter().try_for_each(|block| {
+        let transaction_ids: Vec<_> = block.transactions.iter().map(|tx| tx.id()).collect();
+        chain_store.try_apply(block, now_unix())?;
+        for id in transaction_ids {
+            mempool.remove(&id);
         }
+        Ok::<(), spiritchat_ledger_core::LedgerError>(())
+    });
+    let height = chain_store.tip_height();
+    if chain_store.tip_hash() != tip_before {
+        let _ = events.send(P2pEvent::ChainTipChanged { height, hash: format!("{}", chain_store.tip_hash()) });
+        mining.restart_if_active(chain_store, mempool);
+    }
+    if let Err(error) = result {
+        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: error.to_string() });
+        return;
+    }
+    let last_height = batch.from_height + (u64::from(batch.count) - 1);
+    if last_height < batch.target_height {
+        request_chain_sync_batch(swarm, pending, peer, last_height + 1, batch.target_height);
+    } else if height >= batch.target_height {
+        let _ = events.send(P2pEvent::ChainSyncCompleted { peer, height });
+    } else {
+        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "verified blocks did not reach the advertised tip".into() });
     }
 }
 
@@ -2646,3 +2838,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod first_contact;

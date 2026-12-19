@@ -142,6 +142,24 @@ impl PrekeyStore {
         }
     }
 
+    /// Reserve a fresh card for an online request. Older mobile builds
+    /// cached a single card without persisting its issue, so do not reuse
+    /// their serialized "available" pool. Keep pending keys across restarts
+    /// but bound abandoned requests to the size of the original mobile pool.
+    pub fn live_contact_bundle(
+        &mut self,
+        identity: IdentityPublicKey,
+        agreement: SignedAgreementKeyPublic,
+        rng: &mut impl rand_core::CryptoRngCore,
+    ) -> PrekeyBundle {
+        const MAX_PENDING: usize = 20;
+        self.available_one_time.clear();
+        let expired = self.pending_one_time.len().saturating_sub(MAX_PENDING - 1);
+        self.pending_one_time.drain(..expired);
+        self.available_one_time.push(OneTimePrekey::generate(rng));
+        self.public_bundle(identity, agreement)
+    }
+
     pub fn signed_prekey_secret(&self) -> &StaticSecret {
         &self.signed_prekey_secret
     }

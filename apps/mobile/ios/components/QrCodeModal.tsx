@@ -8,11 +8,13 @@ import { GlassView } from 'expo-glass-effect'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
+import { useRouter } from 'expo-router'
+import { contactLink, linkKey } from '../utils/contactLink'
 import { Avatar } from './Avatar'
 import { useProfileStore } from '../store/profile'
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window')
-const QR_SIZE  = Math.round(SCREEN_W * 0.58)
+const QR_SIZE  = Math.round(Math.min(SCREEN_W * 0.58, SCREEN_H * 0.31))
 const BTN_H    = 44
 
 // Square scan frame — vertically centred, shifted up slightly for the cancel button
@@ -26,14 +28,6 @@ const scanPath = [
   `M ${FRAME_X} ${FRAME_Y} H ${FRAME_X + FRAME_SIZE} V ${FRAME_Y + FRAME_SIZE} H ${FRAME_X} Z`,
 ].join(' ')
 
-// This device's own contact link: the public identity fingerprint, not a
-// server-issued handle — anyone who scans it learns this node's crypto
-// identity, nothing more. Actually parsing a scanned link into a contact
-// (the X3DH prekey bundle exchange) is separate, not-yet-built work.
-function profileLink(fingerprint: string) {
-  return `spiritchat://id/${fingerprint.replace(/\s+/g, '')}`
-}
-
 type Props = {
   visible: boolean
   onClose: () => void
@@ -41,6 +35,8 @@ type Props = {
 
 export function QrCodeModal({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const link = contactLink(useProfileStore(s => s.publicKey))
   const { displayName, fingerprint, avatarLocalPath } = useProfileStore(s => ({
     displayName:     s.displayName,
     fingerprint:     s.fingerprint,
@@ -55,13 +51,19 @@ export function QrCodeModal({ visible, onClose }: Props) {
   }, [visible])
 
   async function handleShare() {
-    try { await Share.share({ message: profileLink(fingerprint) }) } catch {}
+    if (!link) return
+    try { await Share.share({ message: link }) } catch {
+      Alert.alert('Не удалось поделиться ссылкой')
+    }
   }
 
   async function handleScan() {
     if (!permission?.granted) {
       const { granted } = await requestPermission()
-      if (!granted) return
+      if (!granted) {
+        Alert.alert('Нет доступа к камере', 'Разрешите доступ в настройках iOS или вставьте ссылку в поиск на вкладке «Чаты».')
+        return
+      }
     }
     didScan.current = false
     setScanning(true)
@@ -71,12 +73,16 @@ export function QrCodeModal({ visible, onClose }: Props) {
     if (didScan.current) return
     didScan.current = true
     setScanning(false)
-    // TODO: parse spiritchat://id/<fingerprint> into an X3DH prekey bundle
-    // exchange and add the peer as a contact.
-    Alert.alert('QR отсканирован', data)
+    const key = linkKey(data)
+    if (!key) {
+      Alert.alert('Не удалось прочитать контакт', data.startsWith('spiritchat://id/')
+        ? 'Этот QR-код содержит только отпечаток. Попросите собеседника обновить SpiritChat и показать новый код.'
+        : 'Нужен QR-код из настроек SpiritChat.')
+      return
+    }
+    onClose()
+    router.push({ pathname: '/contact/v1/[key]', params: { key } })
   }
-
-  const link = profileLink(fingerprint)
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -123,14 +129,15 @@ export function QrCodeModal({ visible, onClose }: Props) {
               <Text style={s.name}>{displayName || 'Без имени'}</Text>
               <Text style={s.handle}>{fingerprint}</Text>
 
-              <View style={s.qrCard}>
+              {link ? <View style={s.qrCard}>
                 <QRCode
                   value={link}
                   size={QR_SIZE}
                   backgroundColor="white"
                   color="black"
                 />
-              </View>
+              </View> : null}
+              <Text style={s.shareHint}>Собеседник может отсканировать код или вставить ссылку в поиск на вкладке «Чаты».</Text>
             </View>
 
             <View style={s.toolbar}>
@@ -140,7 +147,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
                 </GlassView>
                 <Text style={s.toolLabel}>Сканировать</Text>
               </Pressable>
-              <Pressable style={s.toolItem} onPress={handleShare}>
+              <Pressable style={s.toolItem} disabled={!link} onPress={handleShare}>
                 <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
                   <Ionicons name="share-outline" size={26} color="#fff" />
                 </GlassView>
@@ -168,7 +175,8 @@ const s = StyleSheet.create({
   name:     { color: '#fff', fontSize: 22, fontWeight: '600', marginTop: 12 },
   handle:   { color: 'rgba(255,255,255,0.5)', fontSize: 15 },
 
-  qrCard:   { marginTop: 24, backgroundColor: '#fff', borderRadius: 20, padding: 16 },
+  shareHint: { fontSize: 14, color: '#b8b8c2', lineHeight: 19, textAlign: 'center', paddingHorizontal: 32, marginTop: 8 },
+  qrCard:   { marginTop: 12, backgroundColor: '#fff', borderRadius: 20, padding: 16 },
 
   toolbar:   { flexDirection: 'row', justifyContent: 'center', gap: 56, paddingTop: 16, paddingBottom: 8 },
   toolItem:  { alignItems: 'center', gap: 8 },

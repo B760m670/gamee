@@ -185,6 +185,10 @@ impl FfiP2pNode {
         self.send(Command::SetLocalBlob { id, bytes })
     }
 
+    pub fn set_single_use_blobs(&self, id: Vec<u8>, values: Vec<Vec<u8>>) -> FfiResult<()> {
+        self.send(Command::SetSingleUseBlobs { id, values })
+    }
+
     /// Stops serving the blob registered under `id`.
     pub fn clear_local_blob(&self, id: Vec<u8>) -> FfiResult<()> {
         self.send(Command::ClearLocalBlob { id })
@@ -349,7 +353,18 @@ impl FfiP2pNode {
     /// comment. Fire-and-forget: success isn't itself confirmed, only a
     /// routing failure surfaces, as `MixForwardFailed` from `next_event`.
     pub fn deposit_to_mailbox(&self, shared_material: Vec<u8>, envelope: Vec<u8>) -> FfiResult<()> {
-        self.send(Command::DepositToMailbox { shared_material, envelope })
+        self.send(Command::DepositToMailbox { shared_material, envelope, first_hop_receipt: None })
+    }
+
+    /// Waits for the entry relay's transport acknowledgement. This gives
+    /// no information about later hops or whether the recipient got it.
+    pub async fn deposit_to_mailbox_confirm_first_hop(
+        &self, shared_material: Vec<u8>, envelope: Vec<u8>,
+    ) -> FfiResult<()> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        self.send(Command::DepositToMailbox { shared_material, envelope, first_hop_receipt: Some(sender) })?;
+        receiver.await.map_err(|_| FfiError::P2p { reason: "P2P node stopped before the relay answered".into() })?
+            .map_err(|reason| FfiError::P2p { reason })
     }
 
     /// Anonymously asks whether anything is currently queued under

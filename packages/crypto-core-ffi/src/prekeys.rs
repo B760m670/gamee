@@ -51,6 +51,16 @@ impl FfiPrekeyStore {
             .to_bytes()
     }
 
+    /// Each card is for one live fetch only. Persist the updated store
+    /// before making any of these public bytes available to the transport.
+    pub fn live_contact_cards(&self, identity: &FfiIdentity, agreement: &FfiAgreementKey) -> Vec<Vec<u8>> {
+        let signed = agreement.0.sign_with(&identity.0);
+        let mut store = self.0.lock().expect("prekey store mutex poisoned");
+        (0..4)
+            .map(|_| store.live_contact_bundle(identity.0.public_key(), signed, &mut OsRng).to_bytes())
+            .collect()
+    }
+
     /// How many one-time prekeys are still available to hand out.
     pub fn one_time_prekey_count(&self) -> u32 {
         self.0.lock().expect("prekey store mutex poisoned").one_time_prekey_count() as u32

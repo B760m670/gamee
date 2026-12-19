@@ -1,0 +1,118 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { Ionicons } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { contactIdentity, hasIdentity } from '../../../modules/spiritchat-crypto-core'
+import { useChatStore, type PeerInfo } from '../../../store/chat'
+import { useContactsStore } from '../../../store/contacts'
+import { useConsentStore } from '../../../store/consent'
+import { useProfileStore } from '../../../store/profile'
+import { publicKeyFromPath } from '../../../utils/contactLink'
+
+function readPeer(key: unknown): PeerInfo | null {
+  const publicKey = publicKeyFromPath(key)
+  if (!publicKey) return null
+  try {
+    const { peerId, fingerprint } = contactIdentity(publicKey)
+    return { peerId, peerFingerprint: fingerprint, peerPublicKeyBase64: publicKey, peerUsername: null }
+  } catch {
+    return null
+  }
+}
+
+// A link is an invitation, not permission to add a contact, send a message
+// or look up a remote avatar. The preview needs no network and no ledger.
+export default function ContactPreview() {
+  const { key } = useLocalSearchParams<{ key: string }>()
+  const peer = useMemo(() => readPeer(key), [key])
+  const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const account = useProfileStore(s => s.fingerprint)
+  const ownKey = useProfileStore(s => s.publicKey)
+  const chatAccount = useChatStore(s => s.myFingerprint)
+  const contactsAccount = useContactsStore(s => s.myFingerprint)
+  const saved = useContactsStore(s => peer ? s.contacts[peer.peerId] : undefined)
+  const chat = useChatStore(s => peer ? s.conversations[peer.peerId] : undefined)
+  const blocked = useConsentStore(s => !!peer && s.isBlocked(peer.peerId))
+  const [loadError, setLoadError] = useState('')
+
+  // Cold links bypass app/index.tsx.
+  useEffect(() => {
+    if (account) return
+    if (!hasIdentity()) {
+      setLoadError('Сначала настройте свой аккаунт. Затем откройте ссылку ещё раз.')
+      return
+    }
+    useProfileStore.getState().bootstrap().catch(() => setLoadError('Не удалось загрузить аккаунт.'))
+  }, [account])
+
+  const ready = !!account && account === contactsAccount && account === chatAccount
+  const conflict = [saved, chat].some(c => c && c.peerPublicKeyBase64 !== peer?.peerPublicKeyBase64)
+  const error = loadError || (!peer ? 'Проверьте ссылку или попросите новый QR-код.'
+    : peer.peerPublicKeyBase64 === ownKey ? 'Это ссылка на ваш аккаунт.'
+    : blocked ? 'Этот пользователь заблокирован.'
+    : conflict ? 'Ключ отличается от сохранённого. Проверьте контакт.'
+    : '')
+
+  function close() {
+    if (router.canGoBack()) router.back()
+    else router.replace('/')
+  }
+
+  function open(save: boolean) {
+    if (!peer || !ready || error || account !== useProfileStore.getState().fingerprint) return
+    if (save && !saved) {
+      useContactsStore.getState().addContact({ ...peer, peerUsername: chat?.peerUsername ?? null })
+    }
+    router.replace({
+      pathname: '/chat/[userId]',
+      params: {
+        userId: peer.peerId,
+        peerFingerprint: peer.peerFingerprint,
+        peerPublicKeyBase64: peer.peerPublicKeyBase64,
+        peerUsername: saved?.peerUsername ?? chat?.peerUsername ?? undefined,
+      },
+    })
+  }
+
+  return (
+    <View style={[s.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
+      <Pressable onPress={close} hitSlop={12} style={s.close}>
+        <Text style={s.action}>Закрыть</Text>
+      </Pressable>
+      <ScrollView contentContainerStyle={s.body}>
+        <Ionicons name="person-circle-outline" size={76} color="#77adff" />
+        <Text style={s.title}>{saved ? 'Ваш контакт' : 'Контакт SpiritChat'}</Text>
+        {error ? <Text style={s.text}>{error}</Text> : !ready || !peer ? (
+          <ActivityIndicator color="#77adff" />
+        ) : (
+          <>
+            <Text selectable style={s.fingerprint}>{peer.peerFingerprint}</Text>
+            <Text style={s.text}>Сверьте эти цифры с собеседником по другому каналу или при встрече.</Text>
+            <Text style={s.detail}>Для первого сообщения вы оба должны быть в сети. Разрешение на прямую доставку находится в настройках конфиденциальности.</Text>
+            <Pressable style={s.button} onPress={() => open(!saved)}>
+              <Text style={s.primary}>{saved ? 'Открыть чат' : 'Добавить и открыть чат'}</Text>
+            </Pressable>
+            {!saved && <Pressable hitSlop={10} onPress={() => open(false)}>
+              <Text style={s.action}>Открыть без добавления</Text>
+            </Pressable>}
+          </>
+        )}
+      </ScrollView>
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0b0b0e' },
+  close: { alignSelf: 'flex-start', marginHorizontal: 20, paddingVertical: 8 },
+  body: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 18, padding: 26 },
+  title: { color: 'white', fontSize: 24, fontWeight: '700' },
+  fingerprint: { color: 'white', fontSize: 26, letterSpacing: 1, fontVariant: ['tabular-nums'] },
+  text: { color: '#dedee5', fontSize: 16, lineHeight: 22, textAlign: 'center' },
+  detail: { color: '#acacba', fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  button: { backgroundColor: '#2167d2', borderRadius: 16, width: '100%', padding: 16, marginTop: 16 },
+  primary: { color: 'white', textAlign: 'center', fontWeight: '600', fontSize: 17 },
+  action: { color: '#77adff', fontSize: 16 },
+})

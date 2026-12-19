@@ -7,8 +7,7 @@ use spiritchat_ledger_core::{Block, Transaction};
 #[derive(Debug)]
 pub enum Command {
     /// Connect to `peer`. If `known_addresses` is empty, dials via
-    /// whatever addresses the DHT/identify/mDNS have already learned for
-    /// `peer` — call `ResolvePeerAddresses` first if none are known yet.
+    /// the peer's private DHT record, falling back to locally known addresses.
     Dial { peer: PeerId, known_addresses: Vec<Multiaddr> },
 
     /// Look up `peer`'s currently-advertised addresses in the public DHT
@@ -42,6 +41,10 @@ pub enum Command {
     /// it directly over a connection to this node; nothing is uploaded
     /// anywhere in advance.
     SetLocalBlob { id: Vec<u8>, bytes: Vec<u8> },
+
+    /// Replace the value with a finite pool. Each fetch removes a different
+    /// entry before replying, even when multiple requests arrive together.
+    SetSingleUseBlobs { id: Vec<u8>, values: Vec<Vec<u8>> },
 
     /// Stops serving the blob registered under `id`.
     ClearLocalBlob { id: Vec<u8> },
@@ -181,7 +184,12 @@ pub enum Command {
     /// `SendMixPacket`'s own ack-only wire semantics) — a chosen relay
     /// being unreachable at all surfaces as `P2pEvent::MixForwardFailed`,
     /// same as any other mix send failure.
-    DepositToMailbox { shared_material: Vec<u8>, envelope: Vec<u8> },
+    DepositToMailbox {
+        shared_material: Vec<u8>,
+        envelope: Vec<u8>,
+        /// Completes when the entry relay acknowledges the request, or the attempt fails.
+        first_hop_receipt: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    },
 
     /// Asks whichever mix relay ends up as the query's Sphinx path final
     /// hop whether anything is currently queued under

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { View, Text, Pressable, Switch, StyleSheet } from 'react-native'
+import { View, Text, Pressable, ScrollView, Switch, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from 'expo-glass-effect'
 import { useRouter } from 'expo-router'
@@ -52,7 +52,7 @@ export default function PrivacyScreen() {
       </View>
 
       {/* Rows */}
-      <View style={s.content}>
+      <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
         <SettingsRow onPress={() => router.push('/settings/cloud-password')}>
           <View style={[s.iconWrap, { backgroundColor: '#8b5cf6' }]}>
             <Ionicons name="shield-checkmark" size={15} color="#fff" />
@@ -80,9 +80,9 @@ export default function PrivacyScreen() {
           <View style={s.toggleTextWrap}>
             <Text style={s.toggleTitle}>Ретрансляция сообщений</Text>
             <Text style={s.rowSubLabel}>
-              Помогает пересылать чужие зашифрованные сообщения через анонимную сеть,
-              когда телефон заряжается и на экране. Взамен ваши сообщения тоже смогут
-              доставляться, пока собеседник офлайн — без единого сервера.
+              Телефон помогает передавать зашифрованные сообщения других пользователей,
+              когда заряжается и приложение открыто. Для получения сообщений после
+              отключения от сети нужен доступный узел с сохранёнными сообщениями.
               {'\n'}Фоновый трафик: ~{formatBytesPerHour(trafficEstimate)} (без учёта переписки).
             </Text>
           </View>
@@ -100,14 +100,13 @@ export default function PrivacyScreen() {
             <Ionicons name="flash" size={15} color="#fff" />
           </View>
           <View style={s.toggleTextWrap}>
-            <Text style={s.toggleTitle}>Прямая доставка при недоступной сети</Text>
+            <Text style={s.toggleTitle}>Разрешить прямую доставку</Text>
             <Text style={s.rowSubLabel}>
-              Обычно сообщения идут через анонимную сеть, и наблюдатель видит связь
-              с промежуточным узлом, а не с человеком. Шифрование скрывает, что вы
-              написали; только анонимная сеть скрывает, кому.
-              {'\n'}Если включить, то когда анонимный путь недоступен, сообщение уйдёт
-              напрямую собеседнику — быстрее и надёжнее, но ваш оператор связи увидит,
-              с кем именно вы общаетесь. Выключено — сообщение подождёт.
+              Для первого сообщения собеседник должен быть в сети. Этот переключатель разрешает
+              связаться с ним и отправить зашифрованное сообщение. Сетевые наблюдатели могут
+              увидеть факт связи. Разрешение действует для всех аккаунтов на этом устройстве,
+              в том числе для сообщений в очереди. В начатых чатах SpiritChat сначала пытается
+              передать сообщение через сеть mix.
             </Text>
           </View>
           <Switch
@@ -116,7 +115,7 @@ export default function PrivacyScreen() {
             trackColor={{ false: '#3a3a3c', true: '#f59e0b' }}
           />
         </Pressable>
-      </View>
+      </ScrollView>
     </View>
   )
 }
@@ -158,5 +157,5 @@ const s = StyleSheet.create({
   },
   toggleTextWrap: { flex: 1 },
   toggleTitle:    { color: '#fff', fontSize: 17, marginBottom: 4 },
-  rowSubLabel:    { color: '#71717a', fontSize: 13, lineHeight: 18 },
+  rowSubLabel:    { color: '#a1a1aa', fontSize: 13, lineHeight: 18 },
 })

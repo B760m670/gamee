@@ -202,6 +202,7 @@ pub struct Behaviour {
     pub mdns: Toggle<mdns::tokio::Behaviour>,
     pub identify: identify::Behaviour,
     pub relay_client: relay::client::Behaviour,
+    pub circuit_relay: Toggle<relay::Behaviour>,
     pub dcutr: dcutr::Behaviour,
     pub envelope: request_response::cbor::Behaviour<Vec<u8>, Vec<u8>>,
     pub blob: request_response::cbor::Behaviour<Vec<u8>, BlobResponse>,
@@ -223,6 +224,7 @@ pub struct Behaviour {
 pub fn build(
     key: &libp2p::identity::Keypair,
     relay_client: relay::client::Behaviour,
+    serve_circuits: bool,
 ) -> Result<Behaviour, Box<dyn std::error::Error + Send + Sync>> {
     let peer_id = PeerId::from(key.public());
 
@@ -322,6 +324,7 @@ pub fn build(
             key.public(),
         )),
         relay_client,
+        circuit_relay: Toggle::from(serve_circuits.then(|| relay::Behaviour::new(peer_id, relay::Config::default()))),
         dcutr: dcutr::Behaviour::new(peer_id),
         envelope: request_response::cbor::Behaviour::new(
             [(ENVELOPE_PROTOCOL, ProtocolSupport::Full)],

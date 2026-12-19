@@ -18,9 +18,10 @@ export type EventOrigin = { slot?: number; selfFingerprint?: string }
  */
 export type P2pEvent = EventOrigin & (
   | { type: 'listeningOn'; address: string }
+  | { type: 'listenAddressExpired'; address: string }
   | { type: 'peerDiscoveredLocally'; peerId: string }
   | { type: 'peerConnected'; peerId: string }
-  | { type: 'peerIdentified'; peerId: string }
+  | { type: 'peerIdentified'; peerId: string; supportsChainSync: boolean }
   | { type: 'peerDisconnected'; peerId: string }
   | { type: 'dialFailed'; peerId: string | null; reason: string }
   | { type: 'relayReservationFailed'; reason: string }
@@ -31,6 +32,7 @@ export type P2pEvent = EventOrigin & (
   | { type: 'peerAddressResolutionFailed'; peerId: string }
   | { type: 'addressesAnnounced' }
   | { type: 'addressAnnouncementFailed'; reason: string }
+  | { type: 'singleUseBlobsExhausted'; id: string }
   | { type: 'blobFetched'; peerId: string; id: string; localPath: string }
   | { type: 'blobFetchFailed'; peerId: string; id: string; reason: string }
   | { type: 'contactCardAnnounced' }
@@ -57,7 +59,7 @@ export type P2pEvent = EventOrigin & (
       peerId: string
     }
   | { type: 'usernameOwnerNotFound'; username: string }
-  | { type: 'chainSyncCompleted'; height: number }
+  | { type: 'chainSyncCompleted'; peerId: string; height: number }
   | { type: 'chainSyncFailed'; peerId: string; reason: string }
   | { type: 'newBlockMined'; height: number }
   | { type: 'mixPacketArrived'; payload: Uint8Array }
@@ -86,7 +88,7 @@ export type P2pEvent = EventOrigin & (
  */
 export type ChatEvent = EventOrigin & (
   | { type: 'messageReceived'; peerId: string; peerFingerprint: string; peerPublicKeyBase64: string; plaintext: string; at: number }
-  | { type: 'messageSent'; peerId: string; localId: string }
+  | { type: 'messageSent'; peerId: string; localId: string; transport?: 'direct' | 'mix' }
   | { type: 'messageFailed'; peerId: string; localId: string; reason: string }
   | { type: 'groupInvited'; groupId: string; name: string; members: string[] }
   | { type: 'groupMessageReceived'; groupId: string; senderPeerId: string; plaintext: string; at: number }
@@ -123,6 +125,7 @@ const NativeCryptoCore = requireNativeModule<
     recoveryPhraseWords(): string | null
     fingerprint(): string
     publicKeyBase64(): string
+    contactIdentity(base64: string): { peerId: string; fingerprint: string }
     signOut(): void
     accountSlots(): { slot: number; fingerprint: string }[]
     activeAccountSlot(): number
@@ -246,6 +249,10 @@ export function fingerprint(): string {
 /** This device's public identity key, base64-encoded. */
 export function publicKeyBase64(): string {
   return NativeCryptoCore.publicKeyBase64()
+}
+
+export function contactIdentity(publicKey: string) {
+  return NativeCryptoCore.contactIdentity(publicKey)
 }
 
 /**
@@ -411,9 +418,12 @@ export function p2pReserveRelaySlot(relayAddress: string): void {
  * `addChatEventListener`, which deliberately does not filter (see
  * store/chat.ts's fingerprint routing).
  */
-export function addP2pEventListener(listener: (event: P2pEvent) => void): () => void {
+export function addP2pEventListener(
+  listener: (event: P2pEvent) => void,
+  { includeInactive = false } = {},
+): () => void {
   const subscription = NativeCryptoCore.addListener('onP2pEvent', (event: P2pEvent) => {
-    if (event.slot !== undefined && event.slot !== NativeCryptoCore.activeAccountSlot()) return
+    if (!includeInactive && event.slot !== undefined && event.slot !== NativeCryptoCore.activeAccountSlot()) return
     listener(event)
   })
   return () => subscription.remove()
@@ -758,7 +768,7 @@ export function requestLedgerChainSync(peerId: string, timeoutMs = 30_000): Prom
     }, timeoutMs)
 
     const unsubscribe = addP2pEventListener((event) => {
-      if (event.type === 'chainSyncCompleted') {
+      if (event.type === 'chainSyncCompleted' && event.peerId === peerId) {
         clearTimeout(timer)
         unsubscribe()
         resolve(event.height)

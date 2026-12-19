@@ -54,7 +54,7 @@ export default function ContactsScreen() {
           <Ionicons name="person-add-outline" size={56} color="#27272a" />
           <Text style={s.emptyText}>Сохранённые контакты появятся здесь</Text>
           <Text style={s.emptyHint}>
-            Найдите пользователя по @имени во вкладке «Чаты», откройте его профиль и нажмите «В контакты».
+            Откройте «Чаты» и отсканируйте QR-код, вставьте ссылку или найдите собеседника по точному @имени.
           </Text>
         </View>
       ) : (

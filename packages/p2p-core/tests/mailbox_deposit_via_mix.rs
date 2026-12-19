@@ -71,6 +71,7 @@ async fn alice_deposits_a_message_and_bob_stores_it() {
 
     alice
         .command(Command::DepositToMailbox {
+            first_hop_receipt: None,
             shared_material: b"alice-and-bobs-recipient-shared-material".to_vec(),
             envelope: b"an already-encrypted envelope, offline delivery".to_vec(),
         })

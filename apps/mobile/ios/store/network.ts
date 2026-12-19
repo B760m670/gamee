@@ -1,102 +1,85 @@
 import { create } from 'zustand'
 import type { P2pEvent } from '../modules/spiritchat-crypto-core'
+import { useProfileStore } from './profile'
 
-/**
- * What this device's network layer is actually doing right now.
- *
- * Exists because none of it was observable. Every question that matters
- * when a message doesn't arrive — is this node connected to anyone at all,
- * did it ever reach the DHT, does it have an address a distant peer could
- * dial — had no answer anywhere in the UI, so a failed send was
- * indistinguishable from a peer being offline, from the node never having
- * started, from the two devices simply never having found each other.
- *
- * Purely observational: it is fed from the one global `addP2pEventListener`
- * in `app/_layout.tsx` and never issues a command of its own. Nothing in
- * the messaging path reads it, so it cannot influence delivery — it only
- * reports.
- *
- * Not persisted, deliberately. Every value here describes the current
- * process's live connections; restoring yesterday's peer list from disk
- * would produce a screen that looks informative and is lying.
- */
-interface NetworkState {
-  /** Peers with at least one live connection, newest first. */
+interface NetworkSnapshot {
   connectedPeers: string[]
-  /** Peers discovered on the local network via mDNS, connected or not. */
+  ledgerPeers: string[]
+  knownMixRelays: string[]
   locallyDiscovered: string[]
-  /**
-   * Whether any peer has ever connected in this process. Distinguishes
-   * "connected to nobody right now" from "never got off the ground",
-   * which are very different problems with the same empty peer list.
-   */
-  everConnected: boolean
-  /** Ledger chain tip height, as last reported by `chainTipChanged`. */
   chainHeight: number | null
-  /** The most recent dial failure, kept for the diagnostics screen. */
-  lastDialFailure: { peerId: string | null; reason: string; at: number } | null
+  chainHash: string | null
+  syncedAt: number | null
+  lastSyncFailure: string | null
+  lastDialFailure: { peerId: string | null; reason: string } | null
+}
 
+const EMPTY: NetworkSnapshot = {
+  connectedPeers: [],
+  ledgerPeers: [],
+  knownMixRelays: [],
+  locallyDiscovered: [],
+  chainHeight: null,
+  chainHash: null,
+  syncedAt: null,
+  lastSyncFailure: null,
+  lastDialFailure: null,
+}
+
+function addPeer(peers: string[], peerId: string) {
+  return peers.includes(peerId) ? peers : [peerId, ...peers]
+}
+
+function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnapshot {
+  switch (event.type) {
+    case 'peerConnected':
+      return { ...snapshot, connectedPeers: addPeer(snapshot.connectedPeers, event.peerId) }
+    case 'peerIdentified':
+      return event.supportsChainSync
+        ? { ...snapshot, ledgerPeers: addPeer(snapshot.ledgerPeers, event.peerId) }
+        : snapshot
+    case 'peerDisconnected':
+      return {
+        ...snapshot,
+        connectedPeers: snapshot.connectedPeers.filter(id => id !== event.peerId),
+        ledgerPeers: snapshot.ledgerPeers.filter(id => id !== event.peerId),
+      }
+    case 'peerDiscoveredLocally':
+      return { ...snapshot, locallyDiscovered: addPeer(snapshot.locallyDiscovered, event.peerId) }
+    case 'mixRelayDiscovered':
+      return { ...snapshot, knownMixRelays: addPeer(snapshot.knownMixRelays, event.peerId) }
+    case 'chainTipChanged':
+      return { ...snapshot, chainHeight: event.height, chainHash: event.hash }
+    case 'chainSyncCompleted':
+      return { ...snapshot, chainHeight: event.height, syncedAt: Date.now(), lastSyncFailure: null }
+    case 'chainSyncFailed':
+      return { ...snapshot, lastSyncFailure: event.reason }
+    case 'dialFailed':
+      return { ...snapshot, lastDialFailure: { peerId: event.peerId, reason: event.reason } }
+    default:
+      return snapshot
+  }
+}
+
+interface NetworkState {
+  accounts: Record<string, NetworkSnapshot>
   handleEvent: (event: P2pEvent) => void
-  /** Forgets everything — for account switch/sign-out. */
-  reset: () => void
 }
 
 export const useNetworkStore = create<NetworkState>((set) => ({
-  connectedPeers: [],
-  locallyDiscovered: [],
-  everConnected: false,
-  chainHeight: null,
-  lastDialFailure: null,
-
+  accounts: {},
   handleEvent: (event) => {
-    switch (event.type) {
-      case 'peerConnected':
-        set(state => ({
-          // `PeerConnected` now fires only for a peer's first connection
-          // (see node.rs), but this stays idempotent regardless: a
-          // duplicate must not produce a duplicate row.
-          connectedPeers: state.connectedPeers.includes(event.peerId)
-            ? state.connectedPeers
-            : [event.peerId, ...state.connectedPeers],
-          everConnected: true,
-        }))
-        break
-
-      case 'peerDisconnected':
-        set(state => ({
-          connectedPeers: state.connectedPeers.filter(id => id !== event.peerId),
-        }))
-        break
-
-      case 'peerDiscoveredLocally':
-        set(state => ({
-          locallyDiscovered: state.locallyDiscovered.includes(event.peerId)
-            ? state.locallyDiscovered
-            : [event.peerId, ...state.locallyDiscovered],
-        }))
-        break
-
-      case 'chainTipChanged':
-        set({ chainHeight: event.height })
-        break
-
-      case 'dialFailed':
-        set({
-          lastDialFailure: {
-            peerId: event.peerId ?? null,
-            reason: event.reason,
-            at: Date.now(),
-          },
-        })
-        break
-    }
+    const fingerprint = event.selfFingerprint
+    if (!fingerprint) return
+    set(state => {
+      const current = state.accounts[fingerprint] ?? EMPTY
+      const next = updateSnapshot(current, event)
+      return current === next ? state : { accounts: { ...state.accounts, [fingerprint]: next } }
+    })
   },
-
-  reset: () => set({
-    connectedPeers: [],
-    locallyDiscovered: [],
-    everConnected: false,
-    chainHeight: null,
-    lastDialFailure: null,
-  }),
 }))
+
+export function useAccountNetwork<T>(select: (snapshot: NetworkSnapshot) => T): T {
+  const fingerprint = useProfileStore(s => s.fingerprint)
+  return useNetworkStore(s => select(fingerprint ? s.accounts[fingerprint] ?? EMPTY : EMPTY))
+}

@@ -69,11 +69,15 @@ final class IdentitySession {
   /// avoid a second persistence mechanism for one integer.
   private static let activeSlotAccount = "active-slot"
 
-  /// One-time prekeys generated for a brand-new account. Replenishing them
-  /// as they're consumed depends on the transport (there is no server or
-  /// relay to fetch a fresh bundle from yet), so this is only enough to
-  /// make X3DH work until that's designed.
-  private static let initialOneTimePrekeyCount: UInt32 = 20
+  // ChatManager reserves fresh live cards only after the account exists.
+  private static let initialOneTimePrekeyCount: UInt32 = 0
+
+  static func persistPrekeys(_ prekeys: FfiPrekeyStore, slot: Int, identity: FfiIdentity) throws {
+    guard try KeychainStore.load(account: identityAccount(slot)) == identity.secretBytes() else {
+      throw IdentitySessionError.slotEmpty(slot)
+    }
+    try KeychainStore.updateExisting(prekeys.toBytes(), account: prekeysAccount(slot))
+  }
 
   let slot: Int
   let identity: FfiIdentity

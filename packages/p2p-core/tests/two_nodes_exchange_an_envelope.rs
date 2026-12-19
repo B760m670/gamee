@@ -114,7 +114,7 @@ async fn a_peer_can_announce_and_resolve_its_own_addresses_via_the_dht() {
         tokio::select! {
             Some(_) = alice.next_event() => {}
             Some(event) = bob.next_event() => {
-                if matches!(event, P2pEvent::PeerIdentified(p) if p == alice_peer_id) {
+                if matches!(event, P2pEvent::PeerIdentified { peer: p, .. } if p == alice_peer_id) {
                     break;
                 }
             }

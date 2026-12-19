@@ -13,13 +13,9 @@ import Foundation
 /// (`packages/p2p-core`'s envelope/blob/mailbox/DHT primitives) are both
 /// already fully built and tested; this class is only the glue between
 /// them:
-/// - A contact's current prekey bundle ("contact card") is normally
-///   fetched the same way an avatar is — reusing the existing blob
-///   protocol under a fixed, well-known blob id — but that needs a live
-///   connection to them; if that fails (or the initial dial does), this
-///   falls back to `resolveContactCard`'s DHT lookup, which a contact who
-///   published their card while last online can still answer even while
-///   currently offline (see `announceContactCard` in `init`).
+/// - The first handshake fetches a fresh, signed contact card over a
+///   live connection. A card containing a one-time prekey cannot be
+///   shared across contacts or placed into a replicated DHT record.
 /// - A conversation's first envelope carries both the X3DH `InitialMessage`
 ///   and the first ratchet ciphertext, framed as a 1-byte type tag (and,
 ///   for the first message, a 2-byte length prefix ahead of the initial
@@ -27,7 +23,7 @@ import Foundation
 ///   ciphertext. See `frameHandshake`/`frameContinuing` below.
 /// - When a contact isn't directly reachable, an encrypted envelope is
 ///   deposited into the serverless Sphinx-mix mailbox instead of the
-///   message just failing outright — see `depositContinuing`/
+///   message just failing outright — see `sendPrepared`/
 ///   `sweepMailboxRetrieval`.
 final class ChatManager {
   /// Which async step (if any) is outstanding for a given peer — guards
@@ -37,8 +33,8 @@ final class ChatManager {
   private enum PeerSendState {
     case dialing
     case fetchingCard
-    case resolvingCardViaDht
     case sendingEnvelope
+    case sendingViaMix
     /// A group content envelope (see `GroupStore.OutboxItem`) is in
     /// flight to this peer — shares this peer's single slot with
     /// `sendingEnvelope` (never both at once) specifically because
@@ -49,11 +45,7 @@ final class ChatManager {
     case sendingGroupEnvelope
   }
 
-  /// The blob id this device's current contact card is registered under —
-  /// fixed and well-known (every SpiritChat node looks for the same id),
-  /// unlike a content-addressed blob like an avatar. Reusing
-  /// `Command::SetLocalBlob`/`FetchBlob` this way needs no `p2p-core`
-  /// changes: an id is just opaque bytes to that layer either way.
+  /// Keep the wire id compatible with existing clients.
   private static let contactCardBlobId = Data("spiritchat-contact-card-v1".utf8)
 
   private static let handshakeTag: UInt8 = 0x00
@@ -103,13 +95,13 @@ final class ChatManager {
   /// happening on this schedule rather than standing out as its own signal.
   private static let retrievalSweepInterval: TimeInterval = 30
 
-  /// How often this device re-publishes its own contact card into the
-  /// DHT (`reannounceContactCard`) — a DHT record needs refreshing so it
-  /// doesn't expire, but there's no reason to hammer the network with an
-  /// unchanged card anywhere near as often as the mailbox retrieval sweep.
-  private static let contactCardAnnounceInterval: TimeInterval = 30 * 60
+  // Serializes issuance and consumption, including their Keychain writes.
+  private let prekeyLock = NSLock()
+  private var needsCards = true
+  private var lastCardBatch = Date.distantPast
 
   private let lock = NSLock()
+  private let outboxLock = NSLock()
   private var peerStates: [String: PeerSendState] = [:]
   private var connectedPeers: Set<String> = []
   /// Mix relays this node currently knows of, from `mixRelayDiscovered`.
@@ -126,7 +118,6 @@ final class ChatManager {
   /// `blobFetched` event routes to whoever needs it. Guarded by `lock`.
   private var mediaChunkWaiters: [String: [(String, Int)]] = [:]
   private var retrievalTimer: Timer?
-  private var contactCardAnnounceTimer: Timer?
 
   private let slot: Int
   private let node: FfiP2pNode
@@ -140,14 +131,6 @@ final class ChatManager {
   /// the module's block/unblock functions and the settings screen can reach
   /// the same instance the message path uses; two copies could disagree.
   let consent: ConsentStore
-
-  /// Computed exactly once, in `init` — `FfiPrekeyStore.contactCard`
-  /// hands out a fresh one-time prekey on every call ("generate a new
-  /// card per contact"), so `reannounceContactCard` must re-publish this
-  /// same stored value rather than minting (and burning through the
-  /// finite one-time-prekey pool for) a new one every 30 minutes just to
-  /// refresh an unchanged DHT record.
-  private let contactCard: Data
 
   /// Set by whoever creates this instance (`SpiritchatCryptoCoreModule`) to
   /// forward events to JS via `sendEvent("onChatEvent", ...)` — kept as a
@@ -164,14 +147,7 @@ final class ChatManager {
     self.prekeys = prekeys
     self.consent = ConsentStore(slot: slot)
 
-    let card = prekeys.contactCard(identity: identity, agreement: agreement)
-    self.contactCard = card
-    try? node.setLocalBlob(id: Self.contactCardBlobId, bytes: card)
-    // Also published into the DHT, not just served over a live
-    // connection — see `announceContactCard`'s own doc comment for why
-    // that's what makes a *first* message to this device possible even
-    // while it's the one currently offline.
-    try? node.announceContactCard(ownerIdentityPublicKey: identity.publicKeyBytes(), card: card)
+    refillContactCards()
 
     // Anything left over from a previous run (app killed mid-send, or the
     // recipient was offline) gets another chance now — the same dial/
@@ -184,12 +160,10 @@ final class ChatManager {
     }
 
     startRetrievalSweep()
-    startContactCardAnnounceSweep()
   }
 
   deinit {
     retrievalTimer?.invalidate()
-    contactCardAnnounceTimer?.invalidate()
   }
 
   // MARK: - Sending
@@ -200,7 +174,10 @@ final class ChatManager {
   /// blocks on the network. Returns a local id the caller can use to match
   /// up the `messageSent`/`messageFailed` event this send eventually fires.
   @discardableResult
-  func sendMessage(peerId: String, peerPublicKey: Data, plaintext: Data) -> String {
+  func sendMessage(peerId: String, peerPublicKey: Data, plaintext: Data) throws -> String {
+    guard try p2pPeerIdFromPublicKey(publicKey: peerPublicKey) == peerId else {
+      throw ChatError.malformedPublicKey("contact mismatch")
+    }
     let item = ChatStore.OutboxItem(
       localId: UUID().uuidString,
       peerId: peerId,
@@ -208,9 +185,7 @@ final class ChatManager {
       plaintext: plaintext,
       createdAt: Date().timeIntervalSince1970
     )
-    var outbox = ChatStore.loadOutbox(slot: slot)
-    outbox.append(item)
-    try? ChatStore.saveOutbox(outbox, slot: slot)
+    try updateOutbox { $0.append(item) }
 
     attemptSend(peerId: peerId)
     return item.localId
@@ -257,20 +232,20 @@ final class ChatManager {
     ChatStore.loadOutbox(slot: slot).first(where: { $0.peerId == peerId })
   }
 
-  private func removeOutboxItem(localId: String) {
+  private func updateOutbox(_ update: (inout [ChatStore.OutboxItem]) -> Void) throws {
+    outboxLock.lock()
+    defer { outboxLock.unlock() }
     var outbox = ChatStore.loadOutbox(slot: slot)
-    outbox.removeAll(where: { $0.localId == localId })
-    try? ChatStore.saveOutbox(outbox, slot: slot)
+    update(&outbox)
+    try ChatStore.saveOutbox(outbox, slot: slot)
   }
 
-  /// Drops every queued 1:1 envelope for `peerId` — used when that peer is
-  /// blocked, so nothing already in the durable outbox is delivered later.
+  private func removeOutboxItem(localId: String) throws {
+    try updateOutbox { $0.removeAll(where: { $0.localId == localId }) }
+  }
+
   private func discardOutbox(for peerId: String) {
-    var outbox = ChatStore.loadOutbox(slot: slot)
-    let before = outbox.count
-    outbox.removeAll(where: { $0.peerId == peerId })
-    guard outbox.count != before else { return }
-    try? ChatStore.saveOutbox(outbox, slot: slot)
+    try? updateOutbox { $0.removeAll(where: { $0.peerId == peerId }) }
   }
 
   /// The oldest still-queued group envelope for `peerId` — same "one at
@@ -311,75 +286,42 @@ final class ChatManager {
       return
     }
 
-    // Route before reachability, deliberately. Dialing the recipient is
-    // what discloses the pair to the network, so whether that is allowed
-    // has to be settled before a connection is opened — not after a mix
-    // attempt has already failed, by which point the dial has happened.
-    let route = DeliveryPolicy.route(mixPathAvailable: hasMixPath())
-
-    if let session = ChatStore.loadSession(slot: slot, peerId: peerId) {
-      switch route {
-      case .mix:
-        guard beginState(.sendingEnvelope, for: peerId) else { return }
-        depositContinuing(item: item, session: session)
-        return
-      case .direct:
-        guard isConnected(peerId) else {
-          guard beginState(.dialing, for: peerId) else { return }
-          try? node.dial(peerId: peerId, knownAddresses: [])
-          return
-        }
-        guard beginState(.sendingEnvelope, for: peerId) else { return }
-        sendContinuing(item: item, session: session)
-        return
-      case nil:
-        // No unlinkable route and no permission to use a linkable one.
-        // The item stays in the durable outbox and is retried when a mix
-        // relay turns up (see `mixRelayDiscovered`) — this is a wait, not
-        // a failure, and it is reported as such.
-        emit(failedEvent(item: item, reason: "queued — no private route available yet"))
-        return
-      }
+    let session = ChatStore.loadSession(slot: slot, peerId: peerId)
+    let firstContact = item.prepared?.startsSession ?? (session == nil)
+    // An unknown recipient cannot poll a pairwise mailbox yet. Start
+    // the conversation over an authorized direct route while they're online.
+    let route = DeliveryPolicy.route(mixPathAvailable: !firstContact && hasMixPath())
+    guard let route else {
+      let reason = firstContact
+        ? "Первый контакт ждёт разрешения прямой доставки и подключения собеседника"
+        : "Нет доступного mix-маршрута"
+      emit(failedEvent(item: item, reason: reason))
+      return
     }
 
-    // No ratchet session yet: the contact card has to come first, and the
-    // only way to get one without dialing the contact is the DHT — the
-    // `fetchBlob` path below serves the same card but needs a direct
-    // connection to them, which is the disclosure being avoided.
-    switch route {
-    case nil:
-      // Nothing to start: the card would arrive with no private way to
-      // use it. Waits for a mix relay, same as the session case above.
-      emit(failedEvent(item: item, reason: "queued — no private route available yet"))
-      return
-
-    case .mix:
-      guard beginState(.resolvingCardViaDht, for: peerId) else { return }
+    if route == .direct && !isConnected(peerId) {
+      guard beginState(.dialing, for: peerId) else { return }
       do {
-        try node.resolveContactCard(ownerIdentityPublicKey: item.peerPublicKey)
+        try node.dial(peerId: peerId, knownAddresses: [])
       } catch {
         endState(for: peerId)
         emit(failedEvent(item: item, reason: "\(error)"))
       }
       return
-
-    case .direct:
-      // Falls through to the dial-and-fetch path below.
-      break
     }
 
-    guard isConnected(peerId) else {
-      guard beginState(.dialing, for: peerId) else { return }
-      try? node.dial(peerId: peerId, knownAddresses: [])
-      return
-    }
-
-    guard beginState(.fetchingCard, for: peerId) else { return }
-    do {
-      try node.fetchBlob(peerId: peerId, id: Self.contactCardBlobId)
-    } catch {
-      endState(for: peerId)
-      emit(failedEvent(item: item, reason: "\(error)"))
+    if item.prepared != nil || session != nil {
+      let sendState: PeerSendState = route == .mix ? .sendingViaMix : .sendingEnvelope
+      guard beginState(sendState, for: peerId) else { return }
+      sendPrepared(item: item, session: session, route: route)
+    } else {
+      guard beginState(.fetchingCard, for: peerId) else { return }
+      do {
+        try node.fetchBlob(peerId: peerId, id: Self.contactCardBlobId)
+      } catch {
+        endState(for: peerId)
+        emit(failedEvent(item: item, reason: "\(error)"))
+      }
     }
   }
 
@@ -387,14 +329,14 @@ final class ChatManager {
   private func hasMixPath() -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return !knownMixRelays.isEmpty
+    return !knownMixRelays.isDisjoint(with: connectedPeers)
   }
 
   /// Re-runs delivery for every peer with something queued. Used when a
   /// mix relay appears, since items held back for want of a private route
   /// have no other trigger — no dial fails, no connection changes, nothing
   /// else would ever wake them.
-  private func retryQueuedForAllPeers() {
+  func retryQueuedForAllPeers() {
     let pendingPeers = Set(ChatStore.loadOutbox(slot: slot).map(\.peerId))
       .union(GroupStore.loadOutbox(slot: slot).map(\.memberPeerId))
     for peerId in pendingPeers {
@@ -453,125 +395,93 @@ final class ChatManager {
     }
   }
 
-  private func sendContinuing(item: ChatStore.OutboxItem, session: ChatStore.Session) {
+  private func mailboxSharedMaterial(peerPublicKey: Data) -> Data {
+    p2pMailboxSharedMaterial(ownIdentityPublicKey: identity.publicKeyBytes(), peerIdentityPublicKey: peerPublicKey)
+  }
+
+  /// Persist the exact encrypted envelope before advancing the ratchet.
+  /// A retry must reuse it, especially when it contains the initial X3DH
+  /// handshake and the recipient may not have received it yet.
+  private func sendPrepared(
+    item: ChatStore.OutboxItem,
+    session: ChatStore.Session?,
+    route: DeliveryRoute,
+    card: FfiContactCard? = nil
+  ) {
     do {
-      let ratchet = try FfiRatchet.fromBytes(bytes: session.ratchetBytes)
-      let ciphertext = try ratchet.encrypt(plaintext: item.plaintext, associatedData: Data())
-      let envelope = Self.frameContinuing(ciphertext)
-      try ChatStore.saveSession(
-        ChatStore.Session(peerId: item.peerId, peerPublicKey: session.peerPublicKey, ratchetBytes: ratchet.toBytes()),
-        slot: slot
-      )
-      try node.sendEnvelope(peerId: item.peerId, bytes: envelope)
-      // Stays `.sendingEnvelope` until `envelopeDelivered`/`envelopeDeliveryFailed`.
+      let prepared: ChatStore.PreparedEnvelope
+      if let saved = item.prepared {
+        prepared = saved
+      } else {
+        let ratchet: FfiRatchet
+        let envelope: Data
+        if let session {
+          ratchet = try FfiRatchet.fromBytes(bytes: session.ratchetBytes)
+          envelope = Self.frameContinuing(try ratchet.encrypt(plaintext: item.plaintext, associatedData: Data()))
+        } else if let card {
+          let handshake = try x3dhInitiate(identity: identity, agreement: agreement, card: card)
+          ratchet = try FfiRatchet.initInitiator(
+            sharedSecretBytes: handshake.sharedSecret,
+            remoteRatchetPublicBytes: card.signedPrekeyPublicBytes()
+          )
+          let ciphertext = try ratchet.encrypt(plaintext: item.plaintext, associatedData: Data())
+          envelope = Self.frameHandshake(initialMessage: handshake.initialMessage, ratchetMessage: ciphertext)
+        } else {
+          endState(for: item.peerId)
+          return
+        }
+        prepared = ChatStore.PreparedEnvelope(
+          bytes: envelope, previousRatchet: session?.ratchetBytes,
+          nextRatchet: ratchet.toBytes(), startsSession: session == nil
+        )
+        var stillQueued = false
+        try updateOutbox { outbox in
+          if let index = outbox.firstIndex(where: { $0.localId == item.localId }) {
+            outbox[index].prepared = prepared
+            stillQueued = true
+          }
+        }
+        guard stillQueued else { endState(for: item.peerId); return }
+      }
+      // Restore an interrupted local write, without rolling a newer
+      // ratchet back if incoming messages have already advanced it.
+      if ChatStore.loadSession(slot: slot, peerId: item.peerId)?.ratchetBytes == prepared.previousRatchet {
+        try ChatStore.saveSession(
+          ChatStore.Session(peerId: item.peerId, peerPublicKey: item.peerPublicKey, ratchetBytes: prepared.nextRatchet),
+          slot: slot
+        )
+      }
+      switch route {
+      case .direct:
+        try node.sendEnvelope(peerId: item.peerId, bytes: prepared.bytes)
+      case .mix:
+        let sharedMaterial = mailboxSharedMaterial(peerPublicKey: item.peerPublicKey)
+        let node = self.node
+        Task { [weak self] in
+          do {
+            try await node.depositToMailboxConfirmFirstHop(sharedMaterial: sharedMaterial, envelope: prepared.bytes)
+            self?.finishSend(item: item, transport: "mix")
+          } catch {
+            guard let self else { return }
+            self.endState(for: item.peerId)
+            self.emit(self.failedEvent(item: item, reason: "\(error)"))
+          }
+        }
+      }
     } catch {
       endState(for: item.peerId)
       emit(failedEvent(item: item, reason: "\(error)"))
     }
   }
 
-  /// The value `depositToMailbox`/`retrieveFromMailbox` both key on for a
-  /// given contact — derived from both identities' long-term public keys,
-  /// so it's computable independently by either side without needing an
-  /// established ratchet session first (unlike the ratchet itself, which
-  /// only exists once a handshake has actually completed).
-  private func mailboxSharedMaterial(peerPublicKey: Data) -> Data {
-    p2pMailboxSharedMaterial(ownIdentityPublicKey: identity.publicKeyBytes(), peerIdentityPublicKey: peerPublicKey)
-  }
-
-  /// Falls back here when a direct send couldn't be delivered (the peer
-  /// went offline mid-flight, or wasn't reachable this attempt) but a
-  /// ratchet session already exists — deposits the same kind of encrypted
-  /// envelope into the serverless mailbox mix instead of just giving up,
-  /// so the recipient's own periodic sweep (`sweepMailboxRetrieval`) can
-  /// pick it up whenever they're next online. Successful *dispatch* ends
-  /// this attempt the same way a hard failure would: the mix gives no
-  /// per-item delivery receipt, and the item stays queued either way, so a
-  /// future reconnect still retries a direct send too.
-  private func depositContinuing(item: ChatStore.OutboxItem, session: ChatStore.Session) {
-    defer { endState(for: item.peerId) }
+  private func finishSend(item: ChatStore.OutboxItem, transport: String) {
     do {
-      let ratchet = try FfiRatchet.fromBytes(bytes: session.ratchetBytes)
-      let ciphertext = try ratchet.encrypt(plaintext: item.plaintext, associatedData: Data())
-      let envelope = Self.frameContinuing(ciphertext)
-      try ChatStore.saveSession(
-        ChatStore.Session(peerId: item.peerId, peerPublicKey: session.peerPublicKey, ratchetBytes: ratchet.toBytes()),
-        slot: slot
-      )
-      let sharedMaterial = mailboxSharedMaterial(peerPublicKey: session.peerPublicKey)
-      try node.depositToMailbox(sharedMaterial: sharedMaterial, envelope: envelope)
-      // Handed to the mix, and the outbox entry goes with it.
-      //
-      // This used to report a failure and keep the item queued, which was
-      // right while a deposit was the fallback after a direct send had
-      // already failed: the item stayed so a later reconnect could retry
-      // directly. Under `DeliveryPolicy` the mix is the *primary* route, so
-      // both halves of that would now be wrong — every message would sit
-      // permanently marked "queued" even though it was dispatched, and the
-      // retained entry would be re-deposited on every reconnect, delivering
-      // the same message repeatedly.
-      //
-      // "Sent" here means handed to the mix, not confirmed read: the mix
-      // deliberately returns no per-item receipt (one would identify the
-      // pair, which is the entire thing being hidden). The deposit remains
-      // retrievable until the recipient's sweep collects it or the mailbox
-      // retention window expires — ordinary store-and-forward semantics.
-      removeOutboxItem(localId: item.localId)
-      emit(sentEvent(item: item))
+      try removeOutboxItem(localId: item.localId)
+      emit(sentEvent(item: item, transport: transport))
+      endState(for: item.peerId)
+      attemptSend(peerId: item.peerId)
     } catch {
-      emit(failedEvent(item: item, reason: "\(error)"))
-    }
-  }
-
-  /// What `handleCardFetched` does with the freshly-framed first envelope
-  /// once X3DH and the ratchet are set up: send it immediately (the card
-  /// came from a direct `fetchBlob`, meaning the peer is reachable right
-  /// now) or deposit it into the mailbox (the card came from
-  /// `resolveContactCard`'s DHT fallback, meaning it very much isn't) —
-  /// every other step is identical either way.
-  private enum FirstEnvelopeDelivery {
-    case sendDirectly
-    case depositToMailbox
-  }
-
-  /// Runs once this device has `peerId`'s contact card, however it got
-  /// it: verifies it (`FfiContactCard.parse` already checks every
-  /// signature), runs X3DH against it, bootstraps the initiator side of a
-  /// Double Ratchet session, and either sends or deposits the first
-  /// (combined) envelope per `delivery`.
-  private func handleCardFetched(peerId: String, cardBytes: Data, delivery: FirstEnvelopeDelivery) {
-    guard let item = firstOutboxItem(peerId) else {
-      endState(for: peerId)
-      return
-    }
-    guard let card = try? FfiContactCard.parse(bytes: cardBytes) else {
-      endState(for: peerId)
-      emit(failedEvent(item: item, reason: "Не удалось прочитать карточку собеседника"))
-      return
-    }
-    do {
-      let handshake = try x3dhInitiate(identity: identity, agreement: agreement, card: card)
-      let ratchet = try FfiRatchet.initInitiator(
-        sharedSecretBytes: handshake.sharedSecret,
-        remoteRatchetPublicBytes: card.signedPrekeyPublicBytes()
-      )
-      let ciphertext = try ratchet.encrypt(plaintext: item.plaintext, associatedData: Data())
-      let envelope = Self.frameHandshake(initialMessage: handshake.initialMessage, ratchetMessage: ciphertext)
-      try ChatStore.saveSession(
-        ChatStore.Session(peerId: peerId, peerPublicKey: item.peerPublicKey, ratchetBytes: ratchet.toBytes()),
-        slot: slot
-      )
-      switch delivery {
-      case .sendDirectly:
-        transitionState(.sendingEnvelope, for: peerId)
-        try node.sendEnvelope(peerId: peerId, bytes: envelope)
-      case .depositToMailbox:
-        try node.depositToMailbox(sharedMaterial: mailboxSharedMaterial(peerPublicKey: item.peerPublicKey), envelope: envelope)
-        endState(for: peerId)
-        emit(failedEvent(item: item, reason: "queued for offline delivery"))
-      }
-    } catch {
-      endState(for: peerId)
+      endState(for: item.peerId)
       emit(failedEvent(item: item, reason: "\(error)"))
     }
   }
@@ -661,10 +571,10 @@ final class ChatManager {
   /// Falls back here when a direct send to a group member couldn't be
   /// delivered but a pairwise session with them exists — deposits the
   /// same envelope into their mailbox queue (the same per-pair queue
-  /// `depositContinuing` already uses for 1:1 messages, distinguished on
+  /// `sendPrepared` already uses for 1:1 messages, distinguished on
   /// retrieval purely by this envelope's own leading tag byte) instead of
   /// giving up. The item stays queued either way (mirrors
-  /// `depositContinuing`'s own reasoning exactly): a future reconnect to
+  /// `sendPrepared`'s own reasoning exactly): a future reconnect to
   /// this member still retries a direct send too.
   /// Returns whether the deposit was actually dispatched. The caller uses
   /// that to decide whether the outbox entry may be dropped — swallowing
@@ -1271,7 +1181,7 @@ final class ChatManager {
     guard let framed = registerMediaAndFrame(mediaData: mediaData, mime: mime, filename: filename, durationMs: durationMs, thumbnail: thumbnail) else {
       return nil
     }
-    return sendMessage(peerId: peerId, peerPublicKey: peerPublicKey, plaintext: framed)
+    return try? sendMessage(peerId: peerId, peerPublicKey: peerPublicKey, plaintext: framed)
   }
 
   /// Sends a media file to a group — registers the same content-addressed
@@ -1496,7 +1406,8 @@ final class ChatManager {
     let ratchetMessageBytes = Data(body[initialMessageEnd...])
 
     do {
-      let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: initialMessageBytes)
+      let response = try respondToHandshake(initialMessageBytes)
+      guard try p2pPeerIdFromPublicKey(publicKey: response.initiatorIdentityBytes) == fromPeerId else { return }
       let ratchet = try FfiRatchet.initResponder(
         sharedSecretBytes: response.sharedSecret,
         myRatchetSecretBytes: prekeys.signedPrekeySecretBytes()
@@ -1587,8 +1498,9 @@ final class ChatManager {
     let ratchetMessageBytes = Data(body[initialMessageEnd...])
 
     do {
-      let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: initialMessageBytes)
+      let response = try respondToHandshake(initialMessageBytes)
       let peerId = try p2pPeerIdFromPublicKey(publicKey: response.initiatorIdentityBytes)
+      guard !consent.isBlocked(peerId) else { return }
       let ratchet = try FfiRatchet.initResponder(
         sharedSecretBytes: response.sharedSecret,
         myRatchetSecretBytes: prekeys.signedPrekeySecretBytes()
@@ -1640,7 +1552,7 @@ final class ChatManager {
 
   /// Periodically checks every contact this device has a session with for
   /// mail queued while the two of them were never online at the same
-  /// time — the read side of `depositContinuing`'s write. Scheduled
+  /// time — the read side of `sendPrepared`'s write. Scheduled
   /// explicitly on the main run loop rather than via
   /// `Timer.scheduledTimer` because `ChatManager` isn't guaranteed to be
   /// constructed on the main thread (`P2pSession.shared`'s lazy
@@ -1651,7 +1563,9 @@ final class ChatManager {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       let timer = Timer(timeInterval: Self.retrievalSweepInterval, repeats: true) { [weak self] _ in
+        self?.refillContactCards()
         self?.sweepMailboxRetrieval()
+        self?.retryQueuedForAllPeers()
       }
       RunLoop.main.add(timer, forMode: .common)
       self.retrievalTimer = timer
@@ -1664,25 +1578,30 @@ final class ChatManager {
     }
   }
 
-  // MARK: - Contact card DHT announcement
-
-  /// Periodically re-publishes this device's own contact card into the
-  /// DHT (`announceContactCard`) so the record doesn't expire — mirrors
-  /// `startRetrievalSweep`'s own main-run-loop scheduling caution (this
-  /// class isn't guaranteed to be constructed on the main thread).
-  private func startContactCardAnnounceSweep() {
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      let timer = Timer(timeInterval: Self.contactCardAnnounceInterval, repeats: true) { [weak self] _ in
-        self?.reannounceContactCard()
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      self.contactCardAnnounceTimer = timer
+  // A batch is served exactly once per entry. Rate-limit replenishment
+  // so remote fetches cannot force unlimited key generation or disk writes.
+  private func refillContactCards(exhausted: Bool = false) {
+    prekeyLock.lock()
+    defer { prekeyLock.unlock() }
+    if exhausted { needsCards = true }
+    guard needsCards, Date().timeIntervalSince(lastCardBatch) >= Self.retrievalSweepInterval else { return }
+    lastCardBatch = Date()
+    do {
+      let cards = prekeys.liveContactCards(identity: identity, agreement: agreement)
+      try IdentitySession.persistPrekeys(prekeys, slot: slot, identity: identity)
+      try node.setSingleUseBlobs(id: Self.contactCardBlobId, values: cards)
+      needsCards = false
+    } catch {
+      NSLog("[ChatManager] Contact cards unavailable, retrying on next sweep")
     }
   }
 
-  private func reannounceContactCard() {
-    try? node.announceContactCard(ownerIdentityPublicKey: identity.publicKeyBytes(), card: contactCard)
+  private func respondToHandshake(_ bytes: Data) throws -> FfiRespondResult {
+    prekeyLock.lock()
+    defer { prekeyLock.unlock() }
+    let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: bytes)
+    try IdentitySession.persistPrekeys(prekeys, slot: slot, identity: identity)
+    return response
   }
 
   // MARK: - P2P event feed
@@ -1698,7 +1617,8 @@ final class ChatManager {
       connectedPeers.insert(peerId)
       lock.unlock()
       if state(for: peerId) == .dialing { endState(for: peerId) }
-      attemptSend(peerId: peerId)
+      if hasMixPath() { retryQueuedForAllPeers() }
+      else { attemptSend(peerId: peerId) }
 
     case .peerDisconnected(let peerId):
       lock.lock()
@@ -1717,70 +1637,36 @@ final class ChatManager {
 
     case .dialFailed(let maybePeerId, let reason):
       guard let peerId = maybePeerId, state(for: peerId) == .dialing else { return }
-      guard let item = firstOutboxItem(peerId) else {
-        // No 1:1 item — this dial might have been for a queued group
-        // envelope instead (see `attemptGroupDelivery`).
-        if let groupItem = firstGroupOutboxItem(peerId) {
-          endState(for: peerId)
-          depositGroupItemToMailbox(groupItem)
-        } else {
-          endState(for: peerId)
-        }
-        return
-      }
-      if let session = ChatStore.loadSession(slot: slot, peerId: peerId) {
-        // An existing conversation — the peer just isn't reachable right
-        // now. Deposit into the mailbox instead of giving up outright,
-        // the same fallback an already-connected send's later failure
-        // (`envelopeDeliveryFailed`) already uses.
-        depositContinuing(item: item, session: session)
-      } else {
-        // First contact with someone not directly reachable right now —
-        // try the DHT for their contact card instead of giving up; if
-        // that also fails, there's truly nothing left to try.
-        transitionState(.resolvingCardViaDht, for: peerId)
-        do {
-          try node.resolveContactCard(ownerIdentityPublicKey: item.peerPublicKey)
-        } catch {
-          endState(for: peerId)
-          emit(failedEvent(item: item, reason: reason))
-        }
+      endState(for: peerId)
+      if let item = firstOutboxItem(peerId) {
+        emit(failedEvent(item: item, reason: reason))
+      } else if let groupItem = firstGroupOutboxItem(peerId) {
+        depositGroupItemToMailbox(groupItem)
       }
 
+    case .singleUseBlobsExhausted(let id):
+      if id == Self.contactCardBlobId { refillContactCards(exhausted: true) }
+
     case .blobFetched(let peerId, let id, let bytes):
-      // A media chunk takes priority — it's addressed by its own content
-      // id, never the fixed contact-card id, so the two never overlap.
       if handleMediaBlobFetched(id: id, bytes: bytes) { return }
       guard id == Self.contactCardBlobId, state(for: peerId) == .fetchingCard else { return }
-      handleCardFetched(peerId: peerId, cardBytes: bytes, delivery: .sendDirectly)
+      guard let item = firstOutboxItem(peerId) else { endState(for: peerId); return }
+      guard DeliveryPolicy.allowsDirectDelivery, !consent.isBlocked(peerId),
+            let card = try? FfiContactCard.parse(bytes: bytes),
+            card.identityPublicKeyBytes() == item.peerPublicKey else {
+        endState(for: peerId)
+        emit(failedEvent(item: item, reason: "Не удалось начать прямую переписку"))
+        return
+      }
+      transitionState(.sendingEnvelope, for: peerId)
+      sendPrepared(item: item, session: ChatStore.loadSession(slot: slot, peerId: peerId), route: .direct, card: card)
 
     case .blobFetchFailed(let peerId, let id, let reason):
       if handleMediaBlobFailed(id: id) { return }
       guard id == Self.contactCardBlobId, state(for: peerId) == .fetchingCard else { return }
-      guard let item = firstOutboxItem(peerId) else { endState(for: peerId); return }
-      // `attemptSend` only ever calls `fetchBlob` when no session exists
-      // yet, so this is always a first-contact case — try the DHT next.
-      transitionState(.resolvingCardViaDht, for: peerId)
-      do {
-        try node.resolveContactCard(ownerIdentityPublicKey: item.peerPublicKey)
-      } catch {
-        endState(for: peerId)
-        emit(failedEvent(item: item, reason: reason))
-      }
-
-    case .contactCardResolved(let ownerIdentityPublicKey, let card):
-      guard let peerId = try? p2pPeerIdFromPublicKey(publicKey: ownerIdentityPublicKey),
-            state(for: peerId) == .resolvingCardViaDht
-      else { return }
-      handleCardFetched(peerId: peerId, cardBytes: card, delivery: .depositToMailbox)
-
-    case .contactCardResolutionFailed(let ownerIdentityPublicKey):
-      guard let peerId = try? p2pPeerIdFromPublicKey(publicKey: ownerIdentityPublicKey),
-            state(for: peerId) == .resolvingCardViaDht
-      else { return }
       endState(for: peerId)
       if let item = firstOutboxItem(peerId) {
-        emit(failedEvent(item: item, reason: "Собеседник офлайн, и его карточка ещё не найдена в сети"))
+        emit(failedEvent(item: item, reason: reason))
       }
 
     case .envelopeReceived(let fromPeerId, let bytes):
@@ -1789,12 +1675,11 @@ final class ChatManager {
     case .envelopeDelivered(let toPeerId):
       switch state(for: toPeerId) {
       case .sendingEnvelope:
-        endState(for: toPeerId)
         if let item = firstOutboxItem(toPeerId) {
-          removeOutboxItem(localId: item.localId)
-          emit(sentEvent(item: item))
+          finishSend(item: item, transport: "direct")
+        } else {
+          endState(for: toPeerId)
         }
-        attemptSend(peerId: toPeerId)
       case .sendingGroupEnvelope:
         endState(for: toPeerId)
         if let item = firstGroupOutboxItem(toPeerId) {
@@ -1808,12 +1693,8 @@ final class ChatManager {
     case .envelopeDeliveryFailed(let toPeerId, let reason):
       switch state(for: toPeerId) {
       case .sendingEnvelope:
-        if let item = firstOutboxItem(toPeerId), let session = ChatStore.loadSession(slot: slot, peerId: toPeerId) {
-          depositContinuing(item: item, session: session)
-        } else {
-          endState(for: toPeerId)
-          if let item = firstOutboxItem(toPeerId) { emit(failedEvent(item: item, reason: reason)) }
-        }
+        endState(for: toPeerId)
+        if let item = firstOutboxItem(toPeerId) { emit(failedEvent(item: item, reason: reason)) }
       case .sendingGroupEnvelope:
         defer { endState(for: toPeerId) }
         if let item = firstGroupOutboxItem(toPeerId) { depositGroupItemToMailbox(item) }
@@ -2058,8 +1939,8 @@ final class ChatManager {
     ]
   }
 
-  private func sentEvent(item: ChatStore.OutboxItem) -> [String: Any?] {
-    ["type": "messageSent", "peerId": item.peerId, "localId": item.localId]
+  private func sentEvent(item: ChatStore.OutboxItem, transport: String) -> [String: Any?] {
+    ["type": "messageSent", "peerId": item.peerId, "localId": item.localId, "transport": transport]
   }
 
   private func failedEvent(item: ChatStore.OutboxItem, reason: String) -> [String: Any?] {

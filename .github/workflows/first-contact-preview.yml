@@ -1,0 +1,105 @@
+name: SpiritChat first-contact preview
+on:
+  push:
+    branches: [codex/spiritchat-first-contact]
+    paths:
+      - 'apps/mobile/ios/**'
+      - 'packages/**'
+      - '.github/workflows/first-contact-preview.yml'
+
+# Test artifacts only. Never publish to ios-dev or relay.
+permissions:
+  contents: read
+concurrency:
+  group: first-contact-preview
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.4'
+      SPIRITCHAT_DISTRIBUTION: direct
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - name: Test contact links and type-check the UI
+        working-directory: apps/mobile/ios
+        run: |
+          npm install --legacy-peer-deps
+          node scripts/contact-link.test.mjs
+          npx tsc --noEmit
+      - name: Build device library and generate Swift bindings
+        working-directory: packages/crypto-core-ffi
+        run: |
+          cargo build --locked --release --lib --target aarch64-apple-ios
+          cargo build --locked --bin uniffi-bindgen
+          LIB="target/aarch64-apple-ios/release/libspiritchat_crypto_core_ffi"
+          MODULE="../../apps/mobile/ios/modules/spiritchat-crypto-core/ios"
+          ./target/debug/uniffi-bindgen generate --library "$LIB.dylib" --language swift --out-dir bindings --no-format
+          cp bindings/spiritchat_crypto_core_ffi.swift "$MODULE/"
+          mkdir headers
+          cp bindings/spiritchat_crypto_core_ffiFFI.h headers/
+          cp bindings/spiritchat_crypto_core_ffiFFI.modulemap headers/module.modulemap
+          xcodebuild -create-xcframework -library "$LIB.a" -headers headers -output "$MODULE/SpiritchatCryptoCoreFFI.xcframework"
+      - name: Archive an unsigned device build with a separate bundle identifier
+        working-directory: apps/mobile/ios
+        run: |
+          node -e "const c=require('./app.json'); c.expo.ios.bundleIdentifier += '.preview'; require('fs').writeFileSync('app.json',JSON.stringify(c))"
+          npx expo prebuild --platform ios --no-install
+          cd ios
+          pod install --repo-update
+          xcodebuild archive -workspace SpiritChat.xcworkspace -scheme SpiritChat \
+            -configuration Release -archivePath build/App.xcarchive -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER=""
+          APP=build/App.xcarchive/Products/Applications/SpiritChat.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.mysocialapp.mobile.preview
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "$IPHONEOS_DEPLOYMENT_TARGET"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry SpiritChat-preview.ipa Payload
+          unzip -tq SpiritChat-preview.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpiritChat-preview-unsigned
+          path: apps/mobile/ios/ios/SpiritChat-preview.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Build and verify the Linux relay
+        working-directory: packages/relay-node
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          BIN=target/x86_64-unknown-linux-musl/release/spiritchat-relay
+          "$BIN" --help
+          tar -czf relay-preview-linux-x86_64.tar.gz -C "$(dirname "$BIN")" spiritchat-relay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpiritChat-preview-relay
+          path: packages/relay-node/relay-preview-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 7

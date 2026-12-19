@@ -68,7 +68,7 @@ async fn alice_deposits_then_retrieves_her_own_message_back_through_bob() {
 
     let original_envelope = b"an already-encrypted envelope, round-tripped through Bob's mailbox".to_vec();
     alice
-        .command(Command::DepositToMailbox { shared_material: SHARED_MATERIAL.to_vec(), envelope: original_envelope.clone() })
+        .command(Command::DepositToMailbox { first_hop_receipt: None, shared_material: SHARED_MATERIAL.to_vec(), envelope: original_envelope.clone() })
         .unwrap();
 
     tokio::time::timeout(WAIT_TIMEOUT, async {

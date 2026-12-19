@@ -35,6 +35,19 @@ enum KeychainStore {
     }
   }
 
+  /// Keep the previous value if updating a live session fails. Never
+  /// recreate an account concurrently removed by sign-out.
+  static func updateExisting(_ data: Data, account: String) throws {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+    ]
+    let changes = [kSecValueData as String: data]
+    let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+    guard status == errSecSuccess else { throw KeychainError.saveFailed(status) }
+  }
+
   /// Returns `nil` if there is no item for `account` yet; throws for any
   /// other failure.
   static func load(account: String) throws -> Data? {
