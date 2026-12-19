@@ -13,13 +13,9 @@ import Foundation
 /// (`packages/p2p-core`'s envelope/blob/mailbox/DHT primitives) are both
 /// already fully built and tested; this class is only the glue between
 /// them:
-/// - A contact's current prekey bundle ("contact card") is normally
-///   fetched the same way an avatar is — reusing the existing blob
-///   protocol under a fixed, well-known blob id — but that needs a live
-///   connection to them; if that fails (or the initial dial does), this
-///   falls back to `resolveContactCard`'s DHT lookup, which a contact who
-///   published their card while last online can still answer even while
-///   currently offline (see `announceContactCard` in `init`).
+/// - The first handshake fetches a fresh, signed contact card over a
+///   live connection. A card containing a one-time prekey cannot be
+///   shared across contacts or placed into a replicated DHT record.
 /// - A conversation's first envelope carries both the X3DH `InitialMessage`
 ///   and the first ratchet ciphertext, framed as a 1-byte type tag (and,
 ///   for the first message, a 2-byte length prefix ahead of the initial
@@ -49,11 +45,7 @@ final class ChatManager {
     case sendingGroupEnvelope
   }
 
-  /// The blob id this device's current contact card is registered under —
-  /// fixed and well-known (every SpiritChat node looks for the same id),
-  /// unlike a content-addressed blob like an avatar. Reusing
-  /// `Command::SetLocalBlob`/`FetchBlob` this way needs no `p2p-core`
-  /// changes: an id is just opaque bytes to that layer either way.
+  /// Keep the wire id compatible with existing clients.
   private static let contactCardBlobId = Data("spiritchat-contact-card-v1".utf8)
 
   private static let handshakeTag: UInt8 = 0x00
@@ -103,11 +95,10 @@ final class ChatManager {
   /// happening on this schedule rather than standing out as its own signal.
   private static let retrievalSweepInterval: TimeInterval = 30
 
-  /// How often this device re-publishes its own contact card into the
-  /// DHT (`reannounceContactCard`) — a DHT record needs refreshing so it
-  /// doesn't expire, but there's no reason to hammer the network with an
-  /// unchanged card anywhere near as often as the mailbox retrieval sweep.
-  private static let contactCardAnnounceInterval: TimeInterval = 30 * 60
+  // Serializes issuance and consumption, including their Keychain writes.
+  private let prekeyLock = NSLock()
+  private var needsCards = true
+  private var lastCardBatch = Date.distantPast
 
   private let lock = NSLock()
   private let outboxLock = NSLock()
@@ -127,7 +118,6 @@ final class ChatManager {
   /// `blobFetched` event routes to whoever needs it. Guarded by `lock`.
   private var mediaChunkWaiters: [String: [(String, Int)]] = [:]
   private var retrievalTimer: Timer?
-  private var contactCardAnnounceTimer: Timer?
 
   private let slot: Int
   private let node: FfiP2pNode
@@ -141,14 +131,6 @@ final class ChatManager {
   /// the module's block/unblock functions and the settings screen can reach
   /// the same instance the message path uses; two copies could disagree.
   let consent: ConsentStore
-
-  /// Computed exactly once, in `init` — `FfiPrekeyStore.contactCard`
-  /// hands out a fresh one-time prekey on every call ("generate a new
-  /// card per contact"), so `reannounceContactCard` must re-publish this
-  /// same stored value rather than minting (and burning through the
-  /// finite one-time-prekey pool for) a new one every 30 minutes just to
-  /// refresh an unchanged DHT record.
-  private let contactCard: Data
 
   /// Set by whoever creates this instance (`SpiritchatCryptoCoreModule`) to
   /// forward events to JS via `sendEvent("onChatEvent", ...)` — kept as a
@@ -165,14 +147,7 @@ final class ChatManager {
     self.prekeys = prekeys
     self.consent = ConsentStore(slot: slot)
 
-    let card = prekeys.contactCard(identity: identity, agreement: agreement)
-    self.contactCard = card
-    try? node.setLocalBlob(id: Self.contactCardBlobId, bytes: card)
-    // Also published into the DHT, not just served over a live
-    // connection — see `announceContactCard`'s own doc comment for why
-    // that's what makes a *first* message to this device possible even
-    // while it's the one currently offline.
-    try? node.announceContactCard(ownerIdentityPublicKey: identity.publicKeyBytes(), card: card)
+    refillContactCards()
 
     // Anything left over from a previous run (app killed mid-send, or the
     // recipient was offline) gets another chance now — the same dial/
@@ -185,12 +160,10 @@ final class ChatManager {
     }
 
     startRetrievalSweep()
-    startContactCardAnnounceSweep()
   }
 
   deinit {
     retrievalTimer?.invalidate()
-    contactCardAnnounceTimer?.invalidate()
   }
 
   // MARK: - Sending
@@ -202,6 +175,9 @@ final class ChatManager {
   /// up the `messageSent`/`messageFailed` event this send eventually fires.
   @discardableResult
   func sendMessage(peerId: String, peerPublicKey: Data, plaintext: Data) throws -> String {
+    guard try p2pPeerIdFromPublicKey(publicKey: peerPublicKey) == peerId else {
+      throw ChatError.malformedPublicKey("contact mismatch")
+    }
     let item = ChatStore.OutboxItem(
       localId: UUID().uuidString,
       peerId: peerId,
@@ -360,7 +336,7 @@ final class ChatManager {
   /// mix relay appears, since items held back for want of a private route
   /// have no other trigger — no dial fails, no connection changes, nothing
   /// else would ever wake them.
-  private func retryQueuedForAllPeers() {
+  func retryQueuedForAllPeers() {
     let pendingPeers = Set(ChatStore.loadOutbox(slot: slot).map(\.peerId))
       .union(GroupStore.loadOutbox(slot: slot).map(\.memberPeerId))
     for peerId in pendingPeers {
@@ -1430,7 +1406,8 @@ final class ChatManager {
     let ratchetMessageBytes = Data(body[initialMessageEnd...])
 
     do {
-      let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: initialMessageBytes)
+      let response = try respondToHandshake(initialMessageBytes)
+      guard try p2pPeerIdFromPublicKey(publicKey: response.initiatorIdentityBytes) == fromPeerId else { return }
       let ratchet = try FfiRatchet.initResponder(
         sharedSecretBytes: response.sharedSecret,
         myRatchetSecretBytes: prekeys.signedPrekeySecretBytes()
@@ -1521,8 +1498,9 @@ final class ChatManager {
     let ratchetMessageBytes = Data(body[initialMessageEnd...])
 
     do {
-      let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: initialMessageBytes)
+      let response = try respondToHandshake(initialMessageBytes)
       let peerId = try p2pPeerIdFromPublicKey(publicKey: response.initiatorIdentityBytes)
+      guard !consent.isBlocked(peerId) else { return }
       let ratchet = try FfiRatchet.initResponder(
         sharedSecretBytes: response.sharedSecret,
         myRatchetSecretBytes: prekeys.signedPrekeySecretBytes()
@@ -1585,6 +1563,7 @@ final class ChatManager {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       let timer = Timer(timeInterval: Self.retrievalSweepInterval, repeats: true) { [weak self] _ in
+        self?.refillContactCards()
         self?.sweepMailboxRetrieval()
         self?.retryQueuedForAllPeers()
       }
@@ -1599,25 +1578,30 @@ final class ChatManager {
     }
   }
 
-  // MARK: - Contact card DHT announcement
-
-  /// Periodically re-publishes this device's own contact card into the
-  /// DHT (`announceContactCard`) so the record doesn't expire — mirrors
-  /// `startRetrievalSweep`'s own main-run-loop scheduling caution (this
-  /// class isn't guaranteed to be constructed on the main thread).
-  private func startContactCardAnnounceSweep() {
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      let timer = Timer(timeInterval: Self.contactCardAnnounceInterval, repeats: true) { [weak self] _ in
-        self?.reannounceContactCard()
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      self.contactCardAnnounceTimer = timer
+  // A batch is served exactly once per entry. Rate-limit replenishment
+  // so remote fetches cannot force unlimited key generation or disk writes.
+  private func refillContactCards(exhausted: Bool = false) {
+    prekeyLock.lock()
+    defer { prekeyLock.unlock() }
+    if exhausted { needsCards = true }
+    guard needsCards, Date().timeIntervalSince(lastCardBatch) >= Self.retrievalSweepInterval else { return }
+    lastCardBatch = Date()
+    do {
+      let cards = prekeys.liveContactCards(identity: identity, agreement: agreement)
+      try IdentitySession.persistPrekeys(prekeys, slot: slot, identity: identity)
+      try node.setSingleUseBlobs(id: Self.contactCardBlobId, values: cards)
+      needsCards = false
+    } catch {
+      NSLog("[ChatManager] Contact cards unavailable, retrying on next sweep")
     }
   }
 
-  private func reannounceContactCard() {
-    try? node.announceContactCard(ownerIdentityPublicKey: identity.publicKeyBytes(), card: contactCard)
+  private func respondToHandshake(_ bytes: Data) throws -> FfiRespondResult {
+    prekeyLock.lock()
+    defer { prekeyLock.unlock() }
+    let response = try x3dhRespond(agreement: agreement, prekeys: prekeys, initialMessageBytes: bytes)
+    try IdentitySession.persistPrekeys(prekeys, slot: slot, identity: identity)
+    return response
   }
 
   // MARK: - P2P event feed
@@ -1659,6 +1643,9 @@ final class ChatManager {
       } else if let groupItem = firstGroupOutboxItem(peerId) {
         depositGroupItemToMailbox(groupItem)
       }
+
+    case .singleUseBlobsExhausted(let id):
+      if id == Self.contactCardBlobId { refillContactCards(exhausted: true) }
 
     case .blobFetched(let peerId, let id, let bytes):
       if handleMediaBlobFetched(id: id, bytes: bytes) { return }

@@ -300,6 +300,8 @@ final class P2pSession {
       return ["type": "addressesAnnounced"]
     case .addressAnnouncementFailed(let reason):
       return ["type": "addressAnnouncementFailed", "reason": reason]
+    case .singleUseBlobsExhausted(let id):
+      return ["type": "singleUseBlobsExhausted", "id": id.hexEncoded]
     case .blobFetched(let peerId, let id, let bytes):
       // Cache to disk here rather than shipping the raw bytes across the
       // JS bridge a second time — JS only ever needs a file path to hand

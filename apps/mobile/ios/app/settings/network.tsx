@@ -42,7 +42,7 @@ function classifyReachability(addresses: string[]): Reachability {
   // phones on mobile networks connect directly. Link-local (fe80::) and
   // loopback don't count; they never leave this link.
   const ipv6 = addresses.filter(
-    a => a.startsWith('/ip6/') && !a.startsWith('/ip6/::1') && !a.startsWith('/ip6/fe80'),
+    a => /^\/ip6\/[23][a-f0-9]{3}:/i.test(a),
   )
   if (ipv6.length > 0) return { kind: 'ipv6', addresses: ipv6 }
 
@@ -54,12 +54,12 @@ function classifyReachability(addresses: string[]): Reachability {
 const REACHABILITY_COPY: Record<Reachability['kind'], { label: string; detail: string; tone: 'good' | 'warn' | 'bad' }> = {
   ipv6: {
     label: 'Прямая связь (IPv6)',
-    detail: 'У устройства есть глобальный IPv6-адрес. Далёкий собеседник может соединиться напрямую, без посредников.',
+    detail: 'У устройства есть глобальный IPv6-адрес. Оператор или сетевой экран может ограничивать входящие подключения.',
     tone: 'good',
   },
   relayed: {
     label: 'Через ретранслятор',
-    detail: 'Прямого адреса нет, но зарезервирован канал через другой узел — далёкий собеседник дозвонится через него.',
+    detail: 'Узел зарезервировал канал для входящих соединений. Доступность канала извне ещё нужно проверить.',
     tone: 'good',
   },
   'local-only': {

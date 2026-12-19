@@ -8,7 +8,7 @@
       "android"
     ],
     "orientation": "portrait",
-    "scheme": "mysocialapp",
+    "scheme": ["mysocialapp", "spiritchat"],
     "userInterfaceStyle": "dark",
     "icon": "./assets/icon.png",
     "splash": {
@@ -20,6 +20,7 @@
       "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "NSLocalNetworkUsageDescription": "SpiritChat ищет устройства поблизости и подключается к ним в вашей локальной сети.",
         "NSMicrophoneUsageDescription": "$(PRODUCT_NAME) запрашивает доступ к микрофону для записи голосовых сообщений."
       }
     },

@@ -42,6 +42,10 @@ pub enum Command {
     /// anywhere in advance.
     SetLocalBlob { id: Vec<u8>, bytes: Vec<u8> },
 
+    /// Replace the value with a finite pool. Each fetch removes a different
+    /// entry before replying, even when multiple requests arrive together.
+    SetSingleUseBlobs { id: Vec<u8>, values: Vec<Vec<u8>> },
+
     /// Stops serving the blob registered under `id`.
     ClearLocalBlob { id: Vec<u8> },
 

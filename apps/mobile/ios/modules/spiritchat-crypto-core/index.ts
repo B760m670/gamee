@@ -32,6 +32,7 @@ export type P2pEvent = EventOrigin & (
   | { type: 'peerAddressResolutionFailed'; peerId: string }
   | { type: 'addressesAnnounced' }
   | { type: 'addressAnnouncementFailed'; reason: string }
+  | { type: 'singleUseBlobsExhausted'; id: string }
   | { type: 'blobFetched'; peerId: string; id: string; localPath: string }
   | { type: 'blobFetchFailed'; peerId: string; id: string; reason: string }
   | { type: 'contactCardAnnounced' }
@@ -124,6 +125,7 @@ const NativeCryptoCore = requireNativeModule<
     recoveryPhraseWords(): string | null
     fingerprint(): string
     publicKeyBase64(): string
+    contactIdentity(base64: string): { peerId: string; fingerprint: string }
     signOut(): void
     accountSlots(): { slot: number; fingerprint: string }[]
     activeAccountSlot(): number
@@ -247,6 +249,10 @@ export function fingerprint(): string {
 /** This device's public identity key, base64-encoded. */
 export function publicKeyBase64(): string {
   return NativeCryptoCore.publicKeyBase64()
+}
+
+export function contactIdentity(publicKey: string) {
+  return NativeCryptoCore.contactIdentity(publicKey)
 }
 
 /**

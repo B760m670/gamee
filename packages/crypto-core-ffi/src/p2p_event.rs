@@ -24,6 +24,7 @@ pub enum FfiP2pEvent {
     PeerAddressResolutionFailed { peer_id: String },
     AddressesAnnounced,
     AddressAnnouncementFailed { reason: String },
+    SingleUseBlobsExhausted { id: Vec<u8> },
     BlobFetched { peer_id: String, id: Vec<u8>, bytes: Vec<u8> },
     BlobFetchFailed { peer_id: String, id: Vec<u8>, reason: String },
     ContactCardAnnounced,
@@ -90,6 +91,7 @@ impl From<P2pEvent> for FfiP2pEvent {
             }
             P2pEvent::AddressesAnnounced => Self::AddressesAnnounced,
             P2pEvent::AddressAnnouncementFailed { reason } => Self::AddressAnnouncementFailed { reason },
+            P2pEvent::SingleUseBlobsExhausted { id } => Self::SingleUseBlobsExhausted { id },
             P2pEvent::BlobFetched { peer, id, bytes } => {
                 Self::BlobFetched { peer_id: peer.to_string(), id, bytes }
             }

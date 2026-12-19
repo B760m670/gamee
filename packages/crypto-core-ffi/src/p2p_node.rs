@@ -185,6 +185,10 @@ impl FfiP2pNode {
         self.send(Command::SetLocalBlob { id, bytes })
     }
 
+    pub fn set_single_use_blobs(&self, id: Vec<u8>, values: Vec<Vec<u8>>) -> FfiResult<()> {
+        self.send(Command::SetSingleUseBlobs { id, values })
+    }
+
     /// Stops serving the blob registered under `id`.
     pub fn clear_local_blob(&self, id: Vec<u8>) -> FfiResult<()> {
         self.send(Command::ClearLocalBlob { id })

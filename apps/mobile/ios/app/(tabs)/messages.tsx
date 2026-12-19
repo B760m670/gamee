@@ -6,6 +6,8 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { linkKey } from '../../utils/contactLink'
+import { QrCodeModal } from '../../components/QrCodeModal'
 import { UserListItem } from '../../components/UserListItem'
 import { ConversationRow } from '../../components/ConversationRow'
 import { useUsernameSearch, normalizeUsernameQuery, type FoundUser } from '../../hooks/useUsernameSearch'
@@ -30,9 +32,18 @@ export default function ChatsScreen() {
   const myPeerId = useProfileStore(s => s.peerId)
 
   const [query, setQuery] = useState('')
+  const [qrVisible, setQrVisible] = useState(false)
   const active = query.length > 0
+  const isContactLink = query.trim().startsWith('spiritchat://')
+  const key = linkKey(query)
+  function inspectContact() {
+    if (!key) return
+    Keyboard.dismiss()
+    setQuery('')
+    router.push({ pathname: '/contact/v1/[key]', params: { key } })
+  }
 
-  const { results: rawResults, loading: searching, error, hasSynced } = useUsernameSearch(query)
+  const { results: rawResults, loading: searching, error, hasSynced } = useUsernameSearch(isContactLink ? '' : query)
   // Never let someone find and message their own account — a self-lookup
   // always resolves (this device published its own claim), but there is
   // no legitimate reason to open a "chat" with yourself.
@@ -101,19 +112,24 @@ export default function ChatsScreen() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Text style={s.title}>Chats</Text>
+        <Text style={s.title}>Чаты</Text>
+        <Pressable onPress={() => setQrVisible(true)} hitSlop={8} accessibilityLabel="Мой QR-код и сканер" style={{ marginRight: 20 }}>
+          <Ionicons name="qr-code-outline" size={23} color="#2f7bff" />
+        </Pressable>
         <Pressable onPress={openNewGroup} hitSlop={8}>
           <Ionicons name="people-circle-outline" size={26} color="#2f7bff" />
         </Pressable>
       </View>
 
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
       <View style={s.searchRow}>
         <Ionicons name="at" size={18} color="#52525b" />
         <TextInput
           style={s.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="Найти по имени пользователя"
+          placeholder="@имя или ссылка SpiritChat"
+          onSubmitEditing={inspectContact}
           placeholderTextColor="#52525b"
           autoCapitalize="none"
           autoCorrect={false}
@@ -127,7 +143,16 @@ export default function ChatsScreen() {
       </View>
 
       {active ? (
-        term.length < 5 ? (
+        isContactLink ? (
+          <View style={s.hint}>
+            <Ionicons name="link" size={38} color="#a1a1aa" />
+            {key ? (
+              <Pressable onPress={inspectContact} hitSlop={12}>
+                <Text style={s.linkText}>Посмотреть контакт</Text>
+              </Pressable>
+            ) : <Text style={s.errorText}>Нужна полная ссылка из новой версии SpiritChat</Text>}
+          </View>
+        ) : term.length < 5 ? (
           <View style={s.hint}>
             <Ionicons name="at" size={40} color="#27272a" />
             <Text style={s.hintText}>Введите имя пользователя для поиска</Text>
@@ -223,7 +248,7 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingVertical: 14,
   },
-  title:  { color: '#fff', fontSize: 22, fontWeight: '700' },
+  title:  { flex: 1, color: '#fff', fontSize: 22, fontWeight: '700' },
   list:   { flex: 1 },
 
   groupRow: {
@@ -261,5 +286,6 @@ const s = StyleSheet.create({
   hint:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60, paddingHorizontal: 32 },
   hintText:     { color: '#52525b', fontSize: 15, textAlign: 'center' },
   hintSubtext:  { color: '#3f3f46', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  linkText:     { color: '#549bff', fontSize: 17, fontWeight: '600' },
   errorText:    { color: '#f87171', fontSize: 15 },
 })

@@ -62,6 +62,9 @@ pub enum P2pEvent {
     AddressesAnnounced,
     AddressAnnouncementFailed { reason: String },
 
+    /// The last single-use value has been handed out. Refill from the app.
+    SingleUseBlobsExhausted { id: Vec<u8> },
+
     /// `Command::FetchBlob` succeeded; `bytes` is exactly what `peer` had
     /// registered under `id` via its own `SetLocalBlob`.
     BlobFetched { peer: PeerId, id: Vec<u8>, bytes: Vec<u8> },

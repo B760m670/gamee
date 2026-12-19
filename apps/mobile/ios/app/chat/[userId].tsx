@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   View, Text, FlatList, Pressable, Alert,
   KeyboardAvoidingView, Platform, StyleSheet,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from 'expo-glass-effect'
-import { useRouter, useLocalSearchParams } from 'expo-router'
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { allowsDirectDelivery } from '../../modules/spiritchat-crypto-core'
 import { PeerAvatar } from '../../components/PeerAvatar'
 import { MessageBubble } from '../../components/MessageBubble'
 import { ChatInputBar } from '../../components/ChatInputBar'
@@ -39,6 +40,10 @@ export default function ChatScreen() {
   const messages = useChatStore(s => s.messages[peerId] ?? [])
 
   const [ready, setReady] = useState(false)
+  const [directAllowed, setDirectAllowed] = useState(false)
+  useFocusEffect(useCallback(() => {
+    setDirectAllowed(allowsDirectDelivery())
+  }, []))
 
   useEffect(() => {
     const peer: PeerInfo = known ?? {
@@ -83,7 +88,7 @@ export default function ChatScreen() {
     >
       {/* Header */}
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
-        <Pressable onPress={() => router.back()} style={s.backOverlay}>
+        <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/messages')} style={s.backOverlay}>
           <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
             <Ionicons name="chevron-back" size={22} color="#fff" />
           </GlassView>
@@ -117,6 +122,12 @@ export default function ChatScreen() {
         }
       />
 
+      {ready && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
+        <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
+          <Text style={s.noticeText}>Для первого сообщения разрешите прямую доставку в настройках конфиденциальности. Собеседник должен быть в сети.</Text>
+          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+        </Pressable>
+      )}
       <View style={{ paddingBottom: insets.bottom + 6 }}>
         <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />
       </View>
@@ -141,6 +152,8 @@ const s = StyleSheet.create({
   headerTitle:  { color: '#fff', fontSize: 17, fontWeight: '600' },
   headerRight:  { width: BTN_H, alignItems: 'flex-end' },
 
+  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 8, padding: 12, gap: 6, backgroundColor: '#122039', borderRadius: 14 },
+  noticeText: { flex: 1, color: '#bad7ff', fontSize: 14, lineHeight: 19 },
   emptyChat: { transform: [{ scaleY: -1 }], alignItems: 'center', paddingTop: 60 },
   emptyText: { color: '#52525b', fontSize: 15 },
 })

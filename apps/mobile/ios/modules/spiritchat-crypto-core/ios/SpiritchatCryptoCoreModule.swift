@@ -113,6 +113,19 @@ public class SpiritchatCryptoCoreModule: Module {
       try requireIdentity().publicKeyBytes.base64EncodedString()
     }
 
+    // The link contains just the public key. Both identifiers are
+    // computed by the same Rust functions used for a ledger result.
+    Function("contactIdentity") { (base64: String) throws -> [String: String] in
+      guard let key = Data(base64Encoded: base64), key.count == 32,
+            key.base64EncodedString() == base64 else {
+        throw ChatError.malformedPublicKey("invalid contact")
+      }
+      return [
+        "peerId": try p2pPeerIdFromPublicKey(publicKey: key),
+        "fingerprint": try identityFingerprintOfPublicKey(publicKey: key),
+      ]
+    }
+
     // Permanently removes the *active* account — the only way back in
     // afterward is its recovery phrase. If another account is also
     // registered on this device (see `accountSlots`), it becomes active
@@ -235,6 +248,11 @@ public class SpiritchatCryptoCoreModule: Module {
 
     Function("setAllowsDirectDelivery") { (allowed: Bool) in
       DeliveryPolicy.allowsDirectDelivery = allowed
+      if allowed {
+        for session in P2pSession.runningSessions() {
+          session.chatManager.retryQueuedForAllPeers()
+        }
+      }
     }
 
     Function("p2pDial") { (peerId: String, knownAddresses: [String]) throws in

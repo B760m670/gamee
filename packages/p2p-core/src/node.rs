@@ -765,6 +765,11 @@ fn mine(
     }
 }
 
+enum LocalBlob {
+    Reusable(Vec<u8>),
+    SingleUse(Vec<Vec<u8>>),
+}
+
 async fn run_event_loop(
     mut swarm: Swarm<Behaviour>,
     mut chain_store: ChainStore,
@@ -780,7 +785,7 @@ async fn run_event_loop(
     // Command::SetLocalBlob. Lives only in memory for the life of this
     // task — persisting them across restarts, if desired, is the app's
     // job (it already has the bytes; it just re-issues SetLocalBlob).
-    let mut local_blobs: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    let mut local_blobs: HashMap<Vec<u8>, LocalBlob> = HashMap::new();
     // Which currently-connected peers answer to which Sphinx routing
     // address (`mix::node_address_for`) — how a mix hop resolves a peeled
     // packet's `next_hop_address` back into someone it can actually dial.
@@ -919,7 +924,7 @@ async fn run_event_loop(
                             && info.listen_addrs.iter().any(is_publishable)
                 );
                 handle_swarm_event(
-                    &mut swarm, &mut chain_store, &mut pending, &local_blobs, &mut mempool, &mut mining,
+                    &mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining,
                     &mut known_mix_relays, &mut known_mix_routing_keys, &mut mailbox_store, &mix_secret, mix_public, &mix_forward_tx,
                     &events, swarm_event,
                 );
@@ -1046,7 +1051,7 @@ fn handle_command(
     swarm: &mut Swarm<Behaviour>,
     chain_store: &mut ChainStore,
     pending: &mut Pending,
-    local_blobs: &mut HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     mempool: &mut HashMap<Hash32, Transaction>,
     mining: &mut Mining,
     known_mix_relays: &HashMap<NodeAddressBytes, PeerId>,
@@ -1125,7 +1130,11 @@ fn handle_command(
         }
 
         Command::SetLocalBlob { id, bytes } => {
-            local_blobs.insert(id, bytes);
+            local_blobs.insert(id, LocalBlob::Reusable(bytes));
+        }
+
+        Command::SetSingleUseBlobs { id, values } => {
+            local_blobs.insert(id, LocalBlob::SingleUse(values));
         }
 
         Command::ClearLocalBlob { id } => {
@@ -1353,7 +1362,7 @@ fn handle_swarm_event(
     swarm: &mut Swarm<Behaviour>,
     chain_store: &mut ChainStore,
     pending: &mut Pending,
-    local_blobs: &HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     mempool: &mut HashMap<Hash32, Transaction>,
     mining: &mut Mining,
     known_mix_relays: &mut HashMap<NodeAddressBytes, PeerId>,
@@ -1410,7 +1419,11 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
-            let _ = events.send(P2pEvent::DialFailed { peer: peer_id, reason: error.to_string() });
+            // DCUtR can fail to upgrade a perfectly usable relay circuit.
+            // A second dial failing does not mean we lost the first connection.
+            if !peer_id.is_some_and(|peer| swarm.is_connected(&peer)) {
+                let _ = events.send(P2pEvent::DialFailed { peer: peer_id, reason: error.to_string() });
+            }
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::Mdns(mdns_event)) => {
@@ -1765,15 +1778,24 @@ fn handle_envelope_event(
 fn handle_blob_event(
     swarm: &mut Swarm<Behaviour>,
     pending: &mut Pending,
-    local_blobs: &HashMap<Vec<u8>, Vec<u8>>,
+    local_blobs: &mut HashMap<Vec<u8>, LocalBlob>,
     events: &mpsc::UnboundedSender<P2pEvent>,
     event: request_response::Event<Vec<u8>, BlobResponse>,
 ) {
     match event {
         request_response::Event::Message { message, .. } => match message {
             request_response::Message::Request { request: id, channel, .. } => {
-                let response = match local_blobs.get(&id) {
-                    Some(bytes) => BlobResponse::Found(bytes.clone()),
+                let response = match local_blobs.get_mut(&id) {
+                    Some(LocalBlob::Reusable(bytes)) => BlobResponse::Found(bytes.clone()),
+                    Some(LocalBlob::SingleUse(pool)) => match pool.pop() {
+                        Some(bytes) => {
+                            if pool.is_empty() {
+                                let _ = events.send(P2pEvent::SingleUseBlobsExhausted { id });
+                            }
+                            BlobResponse::Found(bytes)
+                        }
+                        None => BlobResponse::NotFound,
+                    },
                     None => BlobResponse::NotFound,
                 };
                 let _ = swarm.behaviour_mut().blob.send_response(channel, response);
@@ -2816,3 +2838,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod first_contact;
