@@ -1,7 +1,7 @@
 name: SpiritChat first-contact preview
 on:
   push:
-    branches: [codex/spiritchat-first-contact]
+    branches: [codex/spiritchat-first-contact, codex/spiritchat-contact-retry]
     paths:
       - 'apps/mobile/ios/**'
       - 'packages/**'
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: first-contact-preview
+  group: first-contact-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -81,6 +81,7 @@ jobs:
           retention-days: 7
 
   relay:
+    if: github.ref == 'refs/heads/codex/spiritchat-first-contact'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
