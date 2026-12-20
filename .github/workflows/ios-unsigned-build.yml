@@ -22,6 +22,7 @@ on:
       - claude/game-app-architecture-discussion-8gn7ep
       - claude/decentralized-messenger-review-baagfa
       - claude/messenger-project-review-i4p3vs
+      - codex/spiritchat-ios-dev
     paths:
       - 'apps/mobile/ios/**'
       - 'packages/crypto-core/**'
@@ -77,6 +78,8 @@ jobs:
         working-directory: apps/mobile/ios
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Select newest available Xcode (>= 16.1 required by RN 0.86)
         run: |
@@ -92,10 +95,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Install JS dependencies
         run: npm install --legacy-peer-deps
+
+      - name: Check the iOS app before publishing to LiveContainer
+        run: |
+          node scripts/contact-link.test.mjs
+          npx tsc --noEmit
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -290,9 +298,13 @@ jobs:
           APP_PATH=$(find build/App.xcarchive/Products/Applications -maxdepth 1 -name "*.app" | head -1)
           echo "App bundle: $APP_PATH"
           if [ -z "$APP_PATH" ]; then echo "::error::No .app found in archive"; exit 1; fi
+          # Keep the existing LiveContainer app and its data container eligible for updates.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.mysocialapp.mobile
+          test -s "$APP_PATH/main.jsbundle"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r -y App-unsigned.ipa Payload
+          unzip -tq App-unsigned.ipa
           mkdir -p ../dist
           mv App-unsigned.ipa ../dist/
           # Fail loudly if the shipped binary ended up with a higher floor
