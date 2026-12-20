@@ -37,6 +37,10 @@ pub enum P2pEvent {
     /// later drops it is not yet surfaced as an event by this crate.
     RelayReservationFailed { reason: String },
 
+    /// Progress of a user-submitted lookup. Only UsernameOwnerResolved
+    /// can supply the actual contact identity.
+    InternetSearch { username: String, stage: String },
+
     /// An encrypted envelope arrived from `from`. This layer does not
     /// decrypt it — `bytes` is exactly what `spiritchat_crypto_core`
     /// produced on the sending side (an X3DH initial message or a Double

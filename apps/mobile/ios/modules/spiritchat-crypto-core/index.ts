@@ -25,6 +25,7 @@ export type P2pEvent = EventOrigin & (
   | { type: 'peerDisconnected'; peerId: string }
   | { type: 'dialFailed'; peerId: string | null; reason: string }
   | { type: 'relayReservationFailed'; reason: string }
+  | { type: 'internetSearch'; username: string; stage: string }
   | { type: 'envelopeReceived'; fromPeerId: string; bytes: Uint8Array }
   | { type: 'envelopeDelivered'; toPeerId: string }
   | { type: 'envelopeDeliveryFailed'; toPeerId: string; reason: string }

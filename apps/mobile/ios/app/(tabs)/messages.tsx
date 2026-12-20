@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
   ActivityIndicator, Keyboard, Alert, StyleSheet,
@@ -6,6 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { validateUsername } from '../../utils/username'
 import { linkKey, linkRoute } from '../../utils/contactLink'
 import { findInternetUsername } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork } from '../../store/network'
@@ -18,35 +19,17 @@ import { useGroupStore } from '../../store/groups'
 import { useProfileStore } from '../../store/profile'
 import { useContactsStore } from '../../store/contacts'
 
-// An internet lookup is a separate action. Never send partial search text
-// to providers while the user is typing. Results come from the ledger hook.
-function InternetLookup({ peerId, term }: { peerId: string; term: string }) {
-  const enabled = useAccountNetwork(s => s.internetEnabled)
-  const [status, setStatus] = useState<'idle' | 'checking' | 'timeout' | 'error'>('idle')
-  useEffect(() => {
-    if (status !== 'checking') return
-    const timer = setTimeout(() => setStatus('timeout'), 60_000)
-    return () => clearTimeout(timer)
-  }, [status])
-  if (!enabled) return <Text style={s.hintSubtext}>Для поиска через LTE включите обнаружение через интернет в разделе «Сеть».</Text>
-  function lookup() {
-    try {
-      findInternetUsername(peerId, term)
-      setStatus('checking')
-    } catch { setStatus('error') }
-  }
-  return (
-    <>
-      <Pressable onPress={lookup} disabled={status === 'checking'} accessibilityRole="button">
-        <Text style={s.linkText}>{status === 'checking' ? 'Ищем узел и проверяем реестр…' : 'Искать через интернет'}</Text>
-      </Pressable>
-      <Text style={s.hintSubtext}>
-        {status === 'error' ? 'Не удалось запустить поиск.'
-          : status === 'timeout' ? 'Имя пока не подтверждено. Попросите собеседника показать свежий QR-код.'
-            : 'По запросу в публичной сети можно узнать, какое имя вы ищете.'}
-      </Text>
-    </>
-  )
+const searchStages: Record<string, string> = {
+  waiting: 'Подключаемся к сети. Поиск начнётся автоматически.',
+  looking: 'Ищем узел в публичной сети…',
+  retrying: 'Пока нет связи. Повторяем поиск…',
+  connecting: 'Нашли адрес. Пробуем подключиться…',
+  syncing: 'Есть соединение. Сверяем имя с реестром…',
+  resolved: 'Проверяем результат…',
+  offline: 'Нет доступных узлов для поиска. Проверьте раздел «Сеть».',
+  missing: 'Сеть не вернула адрес. На другом телефоне проверьте, готов ли интернет-QR и подтверждено ли имя.',
+  unreachable: 'Адрес получен, но устройство не отвечает. Попросите свежий интернет-QR.',
+  unconfirmed: 'Соединение установлено, но в вашем реестре имя пока не подтверждено. Можно начать чат по QR-коду.',
 }
 
 // Deliberately a plain, always-in-flow search field — not a hidden,
@@ -103,6 +86,18 @@ export default function ChatsScreen() {
   )
   const groupItems = useMemo(() => Object.values(groups), [groups])
   const term = normalizeUsernameQuery(query)
+
+  const discoverable = useAccountNetwork(s => s.internetEnabled)
+  const search = useAccountNetwork(s => s.search)
+  const stage = search?.username === term ? search.stage : ''
+  const checking = ['waiting', 'looking', 'retrying', 'connecting', 'syncing'].includes(stage)
+  function submitSearch() {
+    Keyboard.dismiss()
+    if (isContactLink) return inspectContact()
+    if (!discoverable || !myPeerId || checking || validateUsername(term) || rawResults.length) return
+    try { findInternetUsername(myPeerId, term) }
+    catch { Alert.alert('Не удалось начать поиск', 'Проверьте состояние узла в разделе «Сеть».') }
+  }
 
   function openChat(peerId: string) {
     Keyboard.dismiss()
@@ -164,8 +159,8 @@ export default function ChatsScreen() {
           style={s.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="@имя или ссылка SpiritChat"
-          onSubmitEditing={inspectContact}
+          placeholder={discoverable ? 'Поиск через интернет или ссылка' : '@имя или ссылка SpiritChat'}
+          onSubmitEditing={submitSearch}
           placeholderTextColor="#52525b"
           autoCapitalize="none"
           autoCorrect={false}
@@ -178,6 +173,21 @@ export default function ChatsScreen() {
         ) : null}
       </View>
 
+      {requests.length > 0 && (
+        <Pressable
+          style={({ pressed }) => [s.groupRow, pressed && s.groupRowPressed]}
+          onPress={() => { Keyboard.dismiss(); setQuery(''); router.push('/requests') }}
+          accessibilityRole="button"
+        >
+          <Ionicons name="mail-unread-outline" size={24} color="#77adff" />
+          <View style={{ flex: 1 }}>
+            <Text style={s.requestTitle}>Запросы на переписку</Text>
+            <Text style={s.requestInfo}>Входящие от тех, кого нет в контактах</Text>
+          </View>
+          <View style={s.requestBadge}><Text style={s.requestBadgeText}>{requests.length}</Text></View>
+          <Ionicons name="chevron-forward" size={16} color="#a1a1aa" />
+        </Pressable>
+      )}
       {active && multipleAccounts ? (
         <Text style={s.account}>Активный аккаунт · {myFingerprint}</Text>
       ) : null}
@@ -224,7 +234,16 @@ export default function ChatsScreen() {
             <Text style={s.hintSubtext}>
               {hasSynced ? 'Проверьте написание имени или попросите ссылку на контакт.' : 'Синхронизация с узлом SpiritChat ещё не подтверждена.'}
             </Text>
-            <InternetLookup key={myPeerId + ':' + term} peerId={myPeerId} term={term} />
+            {discoverable ? (
+              <>
+                <Pressable onPress={submitSearch} disabled={checking || !myPeerId} accessibilityRole="button">
+                  <Text style={s.linkText}>{checking ? 'Поиск через интернет…' : 'Искать через интернет'}</Text>
+                </Pressable>
+                <Text accessibilityLiveRegion="polite" style={s.hintSubtext}>
+                  {searchStages[stage] ?? 'Кнопка поиска отправляет запрос в публичную сеть. По запросу можно угадать имя.'}
+                </Text>
+              </>
+            ) : <Text style={s.hintSubtext}>Для поиска через LTE включите обнаружение через интернет в разделе «Сеть».</Text>}
             <Pressable onPress={() => router.push('/settings/network')} hitSlop={12}>
               <Text style={s.linkText}>Проверить синхронизацию</Text>
             </Pressable>
@@ -250,20 +269,6 @@ export default function ChatsScreen() {
           contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
           ListHeaderComponent={
             <View>
-              {requests.length > 0 ? (
-                <Pressable
-                  style={({ pressed }) => [s.groupRow, pressed && s.groupRowPressed]}
-                  onPress={() => router.push('/requests')}
-                >
-                  <View style={s.groupIcon}>
-                    <Ionicons name="mail-unread-outline" size={22} color="#71717a" />
-                  </View>
-                  <Text style={s.groupTitle} numberOfLines={1}>Запросы</Text>
-                  <View style={s.requestBadge}>
-                    <Text style={s.requestBadgeText}>{requests.length}</Text>
-                  </View>
-                </Pressable>
-              ) : null}
               {groupItems.length > 0 ? (
                 <View>
                   <Text style={s.sectionHeader}>Группы</Text>
@@ -283,7 +288,7 @@ export default function ChatsScreen() {
               ) : null}
             </View>
           }
-          ListEmptyComponent={
+          ListEmptyComponent={requests.length || groupItems.length ? null :
             <View style={s.empty}>
               <Ionicons name="chatbubbles-outline" size={56} color="#27272a" />
               <Text style={s.emptyText}>Здесь появятся ваши чаты</Text>
@@ -313,6 +318,8 @@ const s = StyleSheet.create({
     width: 54, height: 54, borderRadius: 27, backgroundColor: '#1c1c1e',
     alignItems: 'center', justifyContent: 'center',
   },
+  requestTitle: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  requestInfo: { color: '#a1a1aa', fontSize: 12, marginTop: 2 },
   requestBadge: {
     minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6,
     backgroundColor: '#2f7bff', alignItems: 'center', justifyContent: 'center',
@@ -337,7 +344,7 @@ const s = StyleSheet.create({
     textTransform: 'uppercase',
   },
 
-  hint:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60, paddingHorizontal: 32 },
+  hint:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 24 },
   hintText:     { color: '#d4d4d8', fontSize: 15, textAlign: 'center' },
   hintSubtext:  { color: '#a1a1aa', fontSize: 13, textAlign: 'center', lineHeight: 18 },
   linkText:     { color: '#549bff', fontSize: 17, fontWeight: '600' },

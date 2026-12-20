@@ -103,6 +103,7 @@ jobs:
       - name: Check the iOS app before publishing to LiveContainer
         run: |
           node scripts/contact-link.test.mjs
+          node scripts/chat-receive.test.mjs
           npx tsc --noEmit
 
       - name: Set up Rust

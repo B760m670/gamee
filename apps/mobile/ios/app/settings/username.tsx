@@ -24,8 +24,8 @@ const BTN_H = 44
 type CheckStatus =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'available' }
-  | { kind: 'mine' }
+  | { kind: 'available'; name: string }
+  | { kind: 'mine'; name: string }
   | { kind: 'taken' }
   | { kind: 'invalid'; message: string }
   | { kind: 'error'; message: string }
@@ -63,10 +63,9 @@ export default function UsernameScreen() {
   useEffect(() => {
     if (submit.kind !== 'idle') return
 
-    if (normalized === (savedUsername ?? '')) {
-      setCheck({ kind: 'idle' })
-      return
-    }
+    // A chain reorganisation can remove a previously confirmed local name.
+    // Check the saved value too so the owner can explicitly re-submit it.
+    const token = ++checkToken.current
     if (normalized.length === 0) {
       setCheck({ kind: 'idle' })
       return
@@ -77,16 +76,15 @@ export default function UsernameScreen() {
       return
     }
 
-    const token = ++checkToken.current
     setCheck({ kind: 'checking' })
     const timer = setTimeout(async () => {
       try {
         const owner = await queryLedgerUsernameOwner(normalized)
         if (checkToken.current !== token) return
         if (owner.status === 'not_found') {
-          setCheck({ kind: 'available' })
+          setCheck({ kind: 'available', name: normalized })
         } else if (owner.ownerPublicKeyBase64 === publicKey) {
-          setCheck({ kind: 'mine' })
+          setCheck({ kind: 'mine', name: normalized })
         } else {
           setCheck({ kind: 'taken' })
         }
@@ -147,10 +145,9 @@ export default function UsernameScreen() {
   }, [submit.kind, normalized, publicKey])
 
   const editing = submit.kind === 'idle'
-  const canSave =
-    editing &&
-    normalized !== (savedUsername ?? '') &&
-    (normalized.length === 0 || check.kind === 'available' || check.kind === 'mine')
+  const resubmit = normalized === savedUsername && check.kind === 'available' && check.name === normalized
+  const canSave = editing && (resubmit || (normalized !== (savedUsername ?? '') &&
+    (normalized.length === 0 || ((check.kind === 'available' || check.kind === 'mine') && check.name === normalized))))
 
   async function handleSave() {
     if (!canSave) return
@@ -197,7 +194,7 @@ export default function UsernameScreen() {
         <View style={[s.btnOverlay, { top: insets.top + 10, right: 16 }]}>
           <Pressable onPress={handleSave} disabled={!canSave}>
             <GlassView style={[s.saveBtn, !canSave && s.saveBtnDisabled]} glassEffectStyle="regular" isInteractive colorScheme="dark">
-              <Text style={[s.saveText, !canSave && s.saveTextDisabled]}>Готово</Text>
+              <Text style={[s.saveText, !canSave && s.saveTextDisabled]}>{resubmit ? 'Повторить' : 'Готово'}</Text>
             </GlassView>
           </Pressable>
         </View>
@@ -213,12 +210,9 @@ export default function UsernameScreen() {
         {editing ? (
           <>
             <Text style={s.subtitle}>
-              Необязательно. Имя закрепляется в собственном децентрализованном реестре — небольшом
-              proof-of-work блокчейне, который поддерживают постоянно работающие узлы сети, без единого
-              сервера. Твоё устройство только отправляет заявку — вычислениями оно не занимается. После
-              подтверждения (~30 минут, {LEDGER_CONFIRMATION_DEPTH} блоков) имя гарантированно закреплено только за
-              тобой. Пока сеть небольшая, у более мощного участника есть теоретическая возможность ненадолго
-              переписать последние блоки — этот риск снижается по мере роста сети, а имя всегда можно сменить.
+              По имени тебя можно найти после подтверждения заявки и синхронизации реестра.
+              Узлы в разных сетях могут временно видеть разных владельцев одного имени.
+              Перед первым сообщением сверьте отпечатки аккаунтов.
             </Text>
 
             <View style={s.inputRow}>
@@ -238,7 +232,9 @@ export default function UsernameScreen() {
               {check.kind === 'checking' && <ActivityIndicator size="small" color="#52525b" />}
             </View>
 
-            <CheckStatusLine status={check} />
+            {resubmit ? (
+              <Text style={s.statusHint}>Имя сохранено в профиле, но отсутствует в текущей цепочке. Нажми «Повторить», чтобы снова отправить заявку на это имя.</Text>
+            ) : <CheckStatusLine status={check} />}
 
             {savedUsername ? (
               <Pressable
@@ -262,7 +258,7 @@ function CheckStatusLine({ status }: { status: CheckStatus }) {
     case 'checking':
       return <Text style={s.statusHint}>Проверяем в локальном состоянии сети…</Text>
     case 'available':
-      return <Text style={s.statusOk}>Свободно</Text>
+      return <Text style={s.statusOk}>Имя свободно в локальном реестре</Text>
     case 'mine':
       return <Text style={s.statusOk}>Уже закреплено за тобой</Text>
     case 'taken':
@@ -306,7 +302,7 @@ function SubmitProgress({
       ) : status.kind === 'confirmed' ? (
         <>
           <Ionicons name="checkmark-circle" size={40} color="#4ade80" style={s.progressSpinner} />
-          <Text style={s.progressOk}>Имя подтверждено и закреплено за тобой</Text>
+          <Text style={s.progressOk}>Имя подтверждено в текущей цепочке. Для поиска с другого устройства нужна синхронизация.</Text>
           <Pressable style={({ pressed }) => [s.doneBtn, pressed && s.doneBtnPressed]} onPress={onDone}>
             <Text style={s.doneText}>Готово</Text>
           </Pressable>

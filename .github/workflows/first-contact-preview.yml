@@ -40,6 +40,7 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           node scripts/contact-link.test.mjs
+          node scripts/chat-receive.test.mjs
           npx tsc --noEmit
       - name: Build device library and generate Swift bindings
         working-directory: packages/crypto-core-ffi

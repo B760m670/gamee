@@ -17,6 +17,7 @@ pub enum FfiP2pEvent {
     PeerDisconnected { peer_id: String },
     DialFailed { peer_id: Option<String>, reason: String },
     RelayReservationFailed { reason: String },
+    InternetSearch { username: String, stage: String },
     EnvelopeReceived { from_peer_id: String, bytes: Vec<u8> },
     EnvelopeDelivered { to_peer_id: String },
     EnvelopeDeliveryFailed { to_peer_id: String, reason: String },
@@ -75,6 +76,7 @@ impl From<P2pEvent> for FfiP2pEvent {
                 Self::DialFailed { peer_id: peer.map(|p| p.to_string()), reason }
             }
             P2pEvent::RelayReservationFailed { reason } => Self::RelayReservationFailed { reason },
+            P2pEvent::InternetSearch { username, stage } => Self::InternetSearch { username, stage },
             P2pEvent::EnvelopeReceived { from, bytes } => {
                 Self::EnvelopeReceived { from_peer_id: from.to_string(), bytes }
             }

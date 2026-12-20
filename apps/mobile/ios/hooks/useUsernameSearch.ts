@@ -80,7 +80,8 @@ export function useUsernameSearch(query: string) {
     const unsubscribe = useNetworkStore.subscribe((next, prev) => {
       const current = next.accounts[fingerprint]
       const previous = prev.accounts[fingerprint]
-      if (current?.chainHash !== previous?.chainHash || current?.syncedAt !== previous?.syncedAt) schedule()
+      if (current?.chainHash !== previous?.chainHash || current?.syncedAt !== previous?.syncedAt ||
+          (current?.search !== previous?.search && current?.search?.stage === 'resolved' && current.search.username === normalized)) schedule()
     })
 
     return () => {

@@ -4,6 +4,7 @@ import { useProfileStore } from './profile'
 
 interface NetworkSnapshot {
   internetEnabled: boolean
+  search: { username: string; stage: string } | null
   reservationError: string | null
   connectedPeers: string[]
   ledgerPeers: string[]
@@ -18,6 +19,7 @@ interface NetworkSnapshot {
 
 const EMPTY: NetworkSnapshot = {
   internetEnabled: false,
+  search: null,
   reservationError: null,
   connectedPeers: [],
   ledgerPeers: [],
@@ -36,6 +38,10 @@ function addPeer(peers: string[], peerId: string) {
 
 function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnapshot {
   switch (event.type) {
+    case 'internetSearch':
+      return snapshot.internetEnabled
+        ? { ...snapshot, search: { username: event.username, stage: event.stage } }
+        : snapshot
     case 'relayReservationFailed':
       return { ...snapshot, reservationError: event.reason }
     case 'listeningOn':
@@ -79,7 +85,7 @@ export const useNetworkStore = create<NetworkState>((set) => ({
   accounts: {},
   setInternet: (account, enabled) => set(state => ({
     accounts: { ...state.accounts, [account]: {
-      ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, reservationError: null,
+      ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, reservationError: null, search: null,
     } },
   })),
   handleEvent: (event) => {

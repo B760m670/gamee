@@ -286,6 +286,8 @@ final class P2pSession {
       return ["type": "dialFailed", "peerId": peerId, "reason": reason]
     case .relayReservationFailed(let reason):
       return ["type": "relayReservationFailed", "reason": reason]
+    case .internetSearch(let username, let stage):
+      return ["type": "internetSearch", "username": username, "stage": stage]
     case .envelopeReceived(let fromPeerId, let bytes):
       return ["type": "envelopeReceived", "fromPeerId": fromPeerId, "bytes": bytes]
     case .envelopeDelivered(let toPeerId):

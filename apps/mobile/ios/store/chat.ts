@@ -140,6 +140,7 @@ async function persistMessages(myFingerprint: string, peerId: string, messages: 
  * AsyncStorage round trips, or the first one's append gets lost.
  */
 const backgroundWrites: Record<string, Promise<void>> = {}
+let accountLoad = 0
 function enqueueBackgroundWrite(fingerprint: string, op: () => Promise<void>) {
   const prev = backgroundWrites[fingerprint] ?? Promise.resolve()
   backgroundWrites[fingerprint] = prev.then(op).catch(() => {})
@@ -208,8 +209,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // (see app/_layout.tsx), since a different fingerprint means an entirely
   // different, namespaced set of conversations.
   loadForFingerprint: async (myFingerprint) => {
+    const token = ++accountLoad
     if (get().myFingerprint === myFingerprint) return
-    const raw = await AsyncStorage.getItem(conversationsKey(myFingerprint))
+    // A native event for this slot can land while its index is being read.
+    // Re-read if a background append raced that read.
+    let raw: string | null
+    let pending: Promise<void> | undefined
+    do {
+      pending = backgroundWrites[myFingerprint]
+      if (pending) await pending
+      raw = await AsyncStorage.getItem(conversationsKey(myFingerprint))
+      if (accountLoad !== token) return
+    } while (pending !== backgroundWrites[myFingerprint])
     const list: Conversation[] = raw ? JSON.parse(raw) : []
     const byPeerId = Object.fromEntries(list.map(c => [c.peerId, c]))
     set({ myFingerprint, conversations: byPeerId, activePeers: {}, messages: {} })
@@ -218,7 +229,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // Clears in-memory state without touching AsyncStorage — for sign-out,
   // where there's no "next fingerprint" to load into yet (mirrors
   // `afterAccountChange` in store/profile.ts).
-  reset: () => set({ myFingerprint: '', conversations: {}, activePeers: {}, messages: {} }),
+  reset: () => {
+    accountLoad++
+    set({ myFingerprint: '', conversations: {}, activePeers: {}, messages: {} })
+  },
 
   // Prepares to chat with `peer` and returns its message history so far —
   // deliberately does NOT add it to the conversation list yet: this is
@@ -227,10 +241,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // conversations that actually have a message in them (see `sendMessage`/
   // `handleChatEvent`, the two places that promote a peer into `conversations`).
   openConversation: async (peer) => {
+    const account = get().myFingerprint
+    if (!account) return []
     set(state => ({ activePeers: { ...state.activePeers, [peer.peerId]: peer } }))
+    const pending = backgroundWrites[account]
+    if (pending) await pending
+    if (account !== get().myFingerprint) return []
     const existing = get().messages[peer.peerId]
     if (existing) return existing
-    const raw = await AsyncStorage.getItem(messagesKey(get().myFingerprint, peer.peerId))
+    const raw = await AsyncStorage.getItem(messagesKey(account, peer.peerId))
+    if (account !== get().myFingerprint || !get().activePeers[peer.peerId]) return []
+    const live = get().messages[peer.peerId]
+    if (live) return live
     const list: ChatMessage[] = raw ? JSON.parse(raw) : []
     set(state => ({ messages: { ...state.messages, [peer.peerId]: list } }))
     return list
@@ -384,10 +406,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     if (!myFingerprint) return // no account active right now — nothing to attribute this to
 
+    // An unopened conversation can already have a long history on disk.
+    // Load it before appending or applying an outbox acknowledgement.
+    if (event.type === 'mediaReceived' && event.groupId) return
+    const id = event.peerId
+    if (get().conversations[id] && !get().messages[id]) {
+      enqueueBackgroundWrite(myFingerprint, async () => {
+        const raw = await AsyncStorage.getItem(messagesKey(myFingerprint, id))
+        if (get().myFingerprint !== myFingerprint) {
+          if (event.type === 'messageReceived') await appendIncomingForInactive(myFingerprint, event)
+          else if (event.type === 'messageSent' || event.type === 'messageFailed') await updateStatusForInactive(myFingerprint, event)
+          return
+        }
+        if (!get().conversations[id]) return // deleted while reading
+        if (!get().messages[id]) {
+          const history: ChatMessage[] = raw ? JSON.parse(raw) : []
+          set(state => ({ messages: { ...state.messages, [id]: history } }))
+        }
+        get().handleChatEvent(event)
+      })
+      return
+    }
+
     // A finished 1:1 media download. Group media (groupId set) is the
     // groups store's concern; skip it here.
     if (event.type === 'mediaReceived') {
-      if (event.groupId) return
       const known = get().conversations[event.peerId] ?? get().activePeers[event.peerId]
       const peer: PeerInfo = {
         peerId: event.peerId,
@@ -405,7 +448,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         status: 'sent',
       }
       const nextMessages = [...(get().messages[event.peerId] ?? []), message]
-      const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, lastMessageText: label, lastMessageAt: event.at } }
+      const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, accepted: get().conversations[event.peerId]?.accepted, lastMessageText: label, lastMessageAt: event.at } }
       set(state => ({
         activePeers: { ...state.activePeers, [event.peerId]: peer },
         messages: { ...state.messages, [event.peerId]: nextMessages },
@@ -428,7 +471,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const message: ChatMessage = { localId: `in-${event.peerId}-${event.at}`, outgoing: false, text: event.plaintext, at, status: 'sent' }
 
       const nextMessages = [...(get().messages[event.peerId] ?? []), message]
-      const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, lastMessageText: event.plaintext, lastMessageAt: at } }
+      const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, accepted: get().conversations[event.peerId]?.accepted, lastMessageText: event.plaintext, lastMessageAt: at } }
       set(state => ({
         activePeers: { ...state.activePeers, [event.peerId]: peer },
         messages: { ...state.messages, [event.peerId]: nextMessages },

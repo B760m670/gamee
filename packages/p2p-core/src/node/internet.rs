@@ -20,12 +20,35 @@ pub(super) struct Discovery {
     announcements: HashSet<QueryId>,
     retry_announcement: Option<Instant>,
     lookups: HashMap<QueryId, Lookup>,
+    search: Option<NameSearch>,
 }
 
 struct Lookup {
-    key: RecordKey,
     target: Option<PeerId>,
     tried: HashSet<PeerId>,
+}
+
+// One action in the UI covers a short bootstrap period. An empty DHT can
+// finish immediately on launch, long before the first peer is identified.
+struct NameSearch {
+    name: String,
+    started: Instant,
+    next_query: Instant,
+    attempts: usize,
+    candidates: HashSet<PeerId>,
+    stage: &'static str,
+}
+
+impl NameSearch {
+    fn report(&mut self, events: &mpsc::UnboundedSender<P2pEvent>, stage: &'static str) {
+        if self.stage != stage {
+            self.stage = stage;
+            let _ = events.send(P2pEvent::InternetSearch {
+                username: self.name.clone(),
+                stage: stage.into(),
+            });
+        }
+    }
 }
 
 // A SHA2-256 multihash compatible with the public provider protocol. The
@@ -65,28 +88,41 @@ impl Discovery {
     }
 
     fn lookup(&mut self, swarm: &mut Swarm<Behaviour>, key: RecordKey, target: Option<PeerId>) {
-        let id = swarm.behaviour_mut().kad_public.get_providers(key.clone());
+        let id = swarm.behaviour_mut().kad_public.get_providers(key);
         self.lookups.insert(
             id,
             Lookup {
-                key,
                 target,
                 tried: HashSet::new(),
             },
         );
     }
 
-    pub(super) fn find_name(&mut self, swarm: &mut Swarm<Behaviour>, name: &str) {
+    pub(super) fn find_name(
+        &mut self,
+        swarm: &mut Swarm<Behaviour>,
+        name: &str,
+        events: &mpsc::UnboundedSender<P2pEvent>,
+    ) {
         let name = username::normalize(name);
         if !valid_name(&name) {
             return;
         }
-        let name_key = key("name", &name);
-        if self.lookups.values().any(|q| q.key == name_key) {
-            return;
-        }
-        // A newly submitted name supersedes the last manual lookup.
-        // Leave peer lookups for queued messages alone.
+        self.cancel_search(swarm);
+        let now = Instant::now();
+        self.search = Some(NameSearch {
+            name,
+            started: now,
+            next_query: now,
+            attempts: 0,
+            candidates: HashSet::new(),
+            stage: "",
+        });
+        self.poll_search(swarm, events);
+    }
+
+    fn cancel_search(&mut self, swarm: &mut Swarm<Behaviour>) {
+        self.search = None;
         self.lookups.retain(|id, q| {
             if q.target.is_some() {
                 return true;
@@ -96,9 +132,59 @@ impl Discovery {
             }
             false
         });
-        if self.lookups.len() < 8 {
-            self.lookup(swarm, name_key, None);
+    }
+
+    fn poll_search(
+        &mut self,
+        swarm: &mut Swarm<Behaviour>,
+        events: &mpsc::UnboundedSender<P2pEvent>,
+    ) {
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let connected = search.candidates.iter().any(|p| swarm.is_connected(p));
+        if now.duration_since(search.started) >= Duration::from_secs(60) {
+            let status = if connected {
+                "unconfirmed"
+            } else if !search.candidates.is_empty() {
+                "unreachable"
+            } else if search.attempts == 0 {
+                "offline"
+            } else {
+                "missing"
+            };
+            search.report(events, status);
+            self.cancel_search(swarm);
+            return;
         }
+        if connected {
+            search.report(events, "syncing");
+            return;
+        }
+        if now < search.next_query
+            || search.attempts >= 4
+            || self.lookups.values().any(|q| q.target.is_none())
+            || self.lookups.len() >= 8
+        {
+            return;
+        }
+        if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+            search.report(events, "waiting");
+            return;
+        }
+        let name_key = key("name", &search.name);
+        search.report(
+            events,
+            if search.attempts == 0 {
+                "looking"
+            } else {
+                "retrying"
+            },
+        );
+        search.next_query = now + Duration::from_secs([6, 12, 21, 21][search.attempts]);
+        search.attempts += 1;
+        self.lookup(swarm, name_key, None);
     }
 
     pub(super) fn find_peer(&mut self, swarm: &mut Swarm<Behaviour>, peer: PeerId) -> bool {
@@ -139,6 +225,7 @@ pub(super) fn configure(
     d.name = name;
     d.stop_announcing(swarm);
     if !enabled {
+        d.cancel_search(swarm);
         for id in d.lookups.keys() {
             if let Some(mut query) = swarm.behaviour_mut().kad_public.query_mut(id) {
                 query.finish();
@@ -166,6 +253,14 @@ pub(super) fn maintain(
     let d = &mut pending.internet;
     if !d.enabled {
         return;
+    }
+    if let Some(search) = d.search.as_mut() {
+        if store.username_owner(&search.name).is_some() {
+            search.report(events, "resolved");
+            d.cancel_search(swarm);
+        } else {
+            d.poll_search(swarm, events);
+        }
     }
     let now = Instant::now();
     if pending.circuit_listener.is_none() && d.next_attempt.is_none_or(|t| t <= now) {
@@ -195,6 +290,12 @@ pub(super) fn maintain(
         d.stop_announcing(swarm);
         return;
     };
+    if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+        // A successful start_providing call alone does not mean any
+        // directory actually received the record.
+        d.stop_announcing(swarm);
+        return;
+    }
     let mut keys = vec![key("peer", &me.to_string())];
     if let Some(name) = &d.name {
         if store
@@ -254,6 +355,16 @@ pub(super) fn on_query(
                 || !lookup.tried.insert(peer)
             {
                 continue;
+            }
+            if lookup.target.is_none() {
+                let Some(search) = pending.internet.search.as_mut() else {
+                    continue;
+                };
+                if search.candidates.len() >= 3 && !search.candidates.contains(&peer) {
+                    continue;
+                }
+                search.candidates.insert(peer);
+                search.report(events, "connecting");
             }
             if swarm.is_connected(&peer) {
                 if pending.ledger_peers.contains(&peer) {

@@ -12,6 +12,7 @@ import {
   p2pLastStartupErrorDescription,
   p2pListenAddresses,
   queryLedgerChainTip,
+  queryLedgerUsernameOwner,
   requestLedgerChainSync,
 } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork, useNetworkStore } from '../../store/network'
@@ -95,6 +96,23 @@ export default function NetworkScreen() {
   const peerId = useProfileStore(s => s.peerId)
   const username = useProfileStore(s => s.username)
   const { internetEnabled, reservationError } = network
+  const [nameStatus, setNameStatus] = useState('')
+  useEffect(() => {
+    let active = true
+    if (!internetEnabled || !username || !peerId) {
+      setNameStatus('')
+      return
+    }
+    queryLedgerUsernameOwner(username).then(owner => {
+      if (!active) return
+      setNameStatus(owner.status !== 'found'
+        ? 'Имя отсутствует в текущей цепочке. Поиск по нему недоступен.'
+        : owner.peerId !== peerId
+          ? 'В текущей цепочке у имени другой владелец.'
+          : 'Имя подтверждено локально. Для объявления нужен маршрут и связь с публичной сетью.')
+    }).catch(() => { if (active) setNameStatus('Не удалось проверить имя.') })
+    return () => { active = false }
+  }, [internetEnabled, username, peerId, network.chainHash, network.syncedAt])
   function setDiscovery(enabled: boolean) {
     try {
       configureInternet(peerId, enabled, username)
@@ -106,7 +124,7 @@ export default function NetworkScreen() {
   function toggleDiscovery(enabled: boolean) {
     if (!enabled) return setDiscovery(false)
     Alert.alert('Обнаружение через интернет',
-      'Публичные узлы IPFS могут связать ваш Peer ID с маршрутом и узнать имя, проверяя догадки. Ретранслятор видит сетевые адреса и факт связи. Содержимое сообщений остаётся зашифрованным. Записи могут сохраняться после отключения.',
+      'Публичные узлы IPFS могут связать ваш Peer ID с маршрутом и угадать ваше имя. Нажатие «Поиск» на клавиатуре или «Искать через интернет» отправит запрос в публичную сеть. Ретранслятор видит адреса и факт связи. Текст сообщений зашифрован. Записи могут сохраняться после отключения.',
       [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => setDiscovery(true) }])
   }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
@@ -200,13 +218,19 @@ export default function NetworkScreen() {
               ? invitationRoute(snapshot.listenAddresses, peerId)
                 ? 'Маршрут получен. Покажите свежий QR-код собеседнику. Оставьте SpiritChat открытым на обоих устройствах.'
                 : reachability.kind === 'relayed'
-                  ? 'Адрес этого ретранслятора не подходит для интернет-QR. В коде будет только ключ аккаунта.'
+                  ? 'Адрес этого ретранслятора не подходит для интернет-QR. Можно поделиться только ключом аккаунта.'
                   : 'Ищем доступный ретранслятор. Пока маршрут не получен, связь через разные сети может не работать.'
               : 'Для поиска по имени через разные сети включите обнаружение на обоих устройствах. Настройка сохраняется отдельно для каждого аккаунта.'}
           </Text>
           {internetEnabled && reservationError && reachability.kind !== 'relayed' ? (
             <Text style={s.hint}>Узел не предоставил маршрут. Попробуем другой автоматически.</Text>
           ) : null}
+          {internetEnabled && <Field label={username ? '@' + username : 'Поиск по имени'} value={
+            username ? nameStatus || 'Проверяем имя…' : 'Имя не задано. Для знакомства используйте QR-код.'
+          } />}
+          {internetEnabled && <Pressable onPress={() => router.push('/settings/username')} accessibilityRole="button">
+            <Text style={s.connectLabel}>Проверить имя пользователя</Text>
+          </Pressable>}
           <Pressable onPress={() => router.push('/settings/privacy')} accessibilityRole="button">
             <Text style={s.connectLabel}>Настройки прямой доставки</Text>
           </Pressable>

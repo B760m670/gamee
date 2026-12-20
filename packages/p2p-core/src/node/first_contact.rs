@@ -272,6 +272,12 @@ struct Router {
 }
 
 async fn public_router() -> (PeerId, Multiaddr, JoinHandle<()>) {
+    public_router_with_bootstrap(None).await
+}
+
+async fn public_router_with_bootstrap(
+    bootstrap: Option<(PeerId, Multiaddr)>,
+) -> (PeerId, Multiaddr, JoinHandle<()>) {
     let mut router = libp2p::SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
@@ -308,6 +314,9 @@ async fn public_router() -> (PeerId, Multiaddr, JoinHandle<()>) {
             }
         }
     };
+    if let Some((peer, addr)) = bootstrap {
+        router.behaviour_mut().kad.add_address(&peer, addr);
+    }
     (
         id,
         address,
@@ -351,6 +360,15 @@ fn initial_claim(owner: &IdentityKeyPair, name: &str, path: &Path) {
 
 #[tokio::test]
 async fn public_provider_reaches_an_isolated_phone_by_name() {
+    discover_and_exchange(false).await
+}
+
+#[tokio::test]
+async fn search_before_bootstrap_recovers_across_separate_routers() {
+    discover_and_exchange(true).await
+}
+
+async fn discover_and_exchange(cold_start: bool) {
     let (router, addr, task) = public_router().await;
     let dial = || Command::Dial {
         peer: router,
@@ -379,12 +397,16 @@ async fn public_provider_reaches_an_isolated_phone_by_name() {
     })
     .await;
     tokio::time::sleep(Duration::from_secs(4)).await;
-    let mut alice = phone(&IdentityKeyPair::generate(&mut OsRng), alice_dir.path());
-    alice.command(dial()).unwrap();
-    wait_for(&mut alice, "discovery router", |e| {
-        matches!(e,P2pEvent::PeerIdentified {peer,..} if peer==router).then_some(())
-    })
-    .await;
+    let alice_id = IdentityKeyPair::generate(&mut OsRng);
+    let mut alice = phone(&alice_id, alice_dir.path());
+    let keys = cards(&bob, &bob_id);
+    if !cold_start {
+        alice.command(dial()).unwrap();
+        wait_for(&mut alice, "discovery router", |e| {
+            matches!(e,P2pEvent::PeerIdentified {peer,..} if peer==router).then_some(())
+        })
+        .await;
+    }
     alice
         .command(Command::ConfigureInternet {
             enabled: true,
@@ -396,6 +418,20 @@ async fn public_provider_reaches_an_isolated_phone_by_name() {
             username: "Username".into(),
         })
         .unwrap();
+    let other = if cold_start {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (entry, endpoint, other) =
+            public_router_with_bootstrap(Some((router, addr.clone()))).await;
+        alice
+            .command(Command::Dial {
+                peer: entry,
+                known_addresses: vec![endpoint],
+            })
+            .unwrap();
+        Some(other)
+    } else {
+        None
+    };
     wait_for(&mut alice, "verified username sync over a circuit", |e| {
         matches!(e,P2pEvent::ChainSyncCompleted{peer,height:1} if peer==bob_peer).then_some(())
     })
@@ -413,6 +449,12 @@ async fn public_provider_reaches_an_isolated_phone_by_name() {
     })
     .await;
     assert_eq!(owner, bob_id.public_key().to_bytes());
+    if let Some(other) = other {
+        exchange(alice, bob, alice_id, bob_id, keys).await;
+        other.abort();
+        task.abort();
+        return;
+    }
     bob.command(Command::ConfigureInternet {
         enabled: false,
         username: None,
@@ -430,15 +472,20 @@ async fn public_provider_reaches_an_isolated_phone_by_name() {
 
 #[tokio::test]
 async fn public_provider_key_only_contact_and_reply() {
-    internet_qr(false).await
+    internet_qr(false, false).await
 }
 
 #[tokio::test]
 async fn public_provider_qr_route_without_directory_and_reply() {
-    internet_qr(true).await
+    internet_qr(true, false).await
 }
 
-async fn internet_qr(with_hint: bool) {
+#[tokio::test]
+async fn expired_qr_falls_back_to_live_provider_without_reverse_scan() {
+    internet_qr(false, true).await
+}
+
+async fn internet_qr(with_hint: bool, stale: bool) {
     let (router, addr, task) = public_router().await;
     let dial = || Command::Dial {
         peer: router,
@@ -463,6 +510,7 @@ async fn internet_qr(with_hint: bool) {
     .await;
     let mut alice = phone(&alice_id, alice_dir.path());
     let peer = identity::peer_id_from_public_key(&bob_id.public_key().to_bytes()).unwrap();
+    let mut previous_router = None;
     let known_addresses = if with_hint {
         // No listeners, public discovery or DHT bootstrap on the scanner.
         vec![path]
@@ -479,7 +527,17 @@ async fn internet_qr(with_hint: bool) {
             })
             .unwrap();
         tokio::time::sleep(Duration::from_secs(4)).await;
-        vec![]
+        if stale {
+            // The QR still names Bob but his old relay is no longer reachable.
+            let (old, endpoint, old_task) = public_router().await;
+            previous_router = Some(old_task);
+            vec![endpoint
+                .with(Protocol::P2p(old))
+                .with(Protocol::P2pCircuit)
+                .with(Protocol::P2p(peer))]
+        } else {
+            vec![]
+        }
     };
     alice
         .command(Command::Dial {
@@ -492,5 +550,8 @@ async fn internet_qr(with_hint: bool) {
     })
     .await;
     exchange(alice, bob, alice_id, bob_id, keys).await;
+    if let Some(task) = previous_router {
+        task.abort()
+    }
     task.abort();
 }

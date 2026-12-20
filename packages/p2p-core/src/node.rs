@@ -557,6 +557,12 @@ struct Pending {
     internet: internet::Discovery,
     resolve_peer: HashMap<QueryId, PeerId>,
     resolve_for_dial: HashMap<QueryId, PeerId>,
+    // Per-session hints from an explicitly opened contact invitation.
+    // Never use a relay hint for a different identity or publish it in our DHT.
+    invitations: HashMap<PeerId, (Instant, Multiaddr)>,
+    // Only the first, directed attempt can start a public lookup on failure.
+    // In particular, never turn a failed provider attempt into a lookup loop.
+    directed_dials: HashMap<libp2p::swarm::ConnectionId, PeerId>,
     circuit_listener: Option<libp2p::core::transport::ListenerId>,
     outbound_addresses: HashMap<PeerId, Multiaddr>,
     announce: std::collections::HashSet<QueryId>,
@@ -1077,18 +1083,36 @@ fn handle_command(
         }
         Command::FindInternetUsername { username } => {
             if pending.internet.enabled {
-                pending.internet.find_name(swarm, &username);
+                pending.internet.find_name(swarm, &username, events);
             }
         }
         Command::Dial { peer, known_addresses } => {
+            pending.invitations.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(600));
+            let invitation = known_addresses.iter().find(|a| {
+                a.iter().last() == Some(Protocol::P2p(peer)) && a.iter().any(|p| p == Protocol::P2pCircuit)
+            });
+            if let Some(address) = invitation {
+                if pending.invitations.len() >= 32 {
+                    if let Some(oldest) = pending.invitations.iter().min_by_key(|(_, (time, _))| *time).map(|(id, _)| *id) {
+                        pending.invitations.remove(&oldest);
+                    }
+                }
+                pending.invitations.insert(peer, (Instant::now(), address.clone()));
+            }
             if swarm.is_connected(&peer) {
                 return;
             }
             if known_addresses.is_empty() {
+                if let Some((_, address)) = pending.invitations.get(&peer).cloned() {
+                    dial_directed(swarm, pending, peer, vec![address], events);
+                    return;
+                }
                 if !pending.resolve_for_dial.values().any(|&active| active == peer) {
                     let query = swarm.behaviour_mut().kad.get_record(rendezvous::record_key_for(&peer));
                     pending.resolve_for_dial.insert(query, peer);
                 }
+            } else if invitation.is_some() {
+                dial_directed(swarm, pending, peer, known_addresses, events);
             } else {
                 for address in &known_addresses {
                     swarm.behaviour_mut().kad.add_address(&peer, address.clone());
@@ -1401,7 +1425,8 @@ fn handle_swarm_event(
         // would have the app layer re-run its own on-connect work (a
         // ledger sync request per event, in `_layout.tsx`) for a peer it
         // was already connected to.
-        SwarmEvent::ConnectionEstablished { peer_id, num_established, endpoint, .. } => {
+        SwarmEvent::ConnectionEstablished { peer_id, connection_id, num_established, endpoint, .. } => {
+            pending.directed_dials.remove(&connection_id);
             if let libp2p::core::ConnectedPoint::Dialer { address, .. } = endpoint {
                 if !address.iter().any(|protocol| matches!(protocol, Protocol::P2pCircuit)) {
                     pending.outbound_addresses.insert(peer_id, address);
@@ -1435,7 +1460,12 @@ fn handle_swarm_event(
             }
         }
 
-        SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
+        SwarmEvent::OutgoingConnectionError { peer_id, connection_id, error, .. } => {
+            if let Some(peer) = pending.directed_dials.remove(&connection_id) {
+                if !swarm.is_connected(&peer) && pending.internet.find_peer(swarm, peer) {
+                    return;
+                }
+            }
             // DCUtR can fail to upgrade a perfectly usable relay circuit.
             // A second dial failing does not mean we lost the first connection.
             if !peer_id.is_some_and(|peer| swarm.is_connected(&peer)) {
@@ -1645,6 +1675,32 @@ fn handle_public_kad_event(
     }
 }
 
+fn dial_directed(
+    swarm: &mut Swarm<Behaviour>,
+    pending: &mut Pending,
+    peer: PeerId,
+    addresses: Vec<Multiaddr>,
+    events: &mpsc::UnboundedSender<P2pEvent>,
+) {
+    if addresses.is_empty() {
+        if !pending.internet.find_peer(swarm, peer) {
+            dial_peer(swarm, peer, Vec::new(), events);
+        }
+        return;
+    }
+    let options = libp2p::swarm::dial_opts::DialOpts::peer_id(peer).addresses(addresses).build();
+    let id = options.connection_id();
+    match swarm.dial(options) {
+        Ok(()) => { pending.directed_dials.insert(id, peer); }
+        Err(libp2p::swarm::DialError::DialPeerConditionFalse(_)) => {}
+        Err(error) => {
+            if !pending.internet.find_peer(swarm, peer) {
+                let _ = events.send(P2pEvent::DialFailed { peer: Some(peer), reason: error.to_string() });
+            }
+        }
+    }
+}
+
 fn dial_peer(
     swarm: &mut Swarm<Behaviour>,
     peer: PeerId,
@@ -1679,7 +1735,7 @@ fn handle_kad_event(
                 if !swarm.is_connected(&peer) {
                     let addresses = rendezvous::decode_addresses(&found.record.value)
                         .into_iter().filter(is_publishable).collect();
-                    dial_peer(swarm, peer, addresses, events);
+                    dial_directed(swarm, pending, peer, addresses, events);
                 }
             } else if let Some(peer) = pending.resolve_peer.remove(&id) {
                 let addresses = rendezvous::decode_addresses(&found.record.value);

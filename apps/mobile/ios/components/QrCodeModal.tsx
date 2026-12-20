@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import {
-  View, Modal, Pressable, Text, Share, StyleSheet, Dimensions, Alert,
+  View, Modal, Pressable, Text, Share, StyleSheet, Dimensions, Alert, ActivityIndicator,
 } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
@@ -41,8 +41,11 @@ export function QrCodeModal({ visible, onClose }: Props) {
   const peerId = useProfileStore(s => s.peerId)
   const internet = useAccountNetwork(s => s.internetEnabled)
   const [reservation, setReservation] = useState<{ peer: string; via: string } | null>(null)
+  const [keyOnly, setKeyOnly] = useState(false)
   const via = internet && reservation?.peer === peerId ? reservation.via : null
-  const link = contactLink(useProfileStore(s => s.publicKey), via)
+  const waiting = internet && !via && !keyOnly
+  const publicKey = useProfileStore(s => s.publicKey)
+  const link = waiting ? null : contactLink(publicKey, via)
   const { displayName, fingerprint, avatarLocalPath } = useProfileStore(s => ({
     displayName:     s.displayName,
     fingerprint:     s.fingerprint,
@@ -54,6 +57,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
 
   useEffect(() => {
     setReservation(null)
+    setKeyOnly(false)
     if (!visible || !internet || !peerId) return
     function refresh() {
       let route: string | null = null
@@ -156,11 +160,15 @@ export function QrCodeModal({ visible, onClose }: Props) {
                   backgroundColor="white"
                   color="black"
                 />
-              </View> : null}
+              </View> : waiting ? <ActivityIndicator size="large" color="#77adff" /> : null}
               <Text style={s.shareHint}>{via
                 ? 'Интернет-QR готов. В коде есть адрес ретранслятора. Оставьте приложение открытым.'
-                : internet ? 'Пока в коде только ключ контакта. Ждём маршрут для связи через интернет.'
+                : waiting ? 'Ждём адрес ретранслятора. Интернет-QR появится автоматически.'
+                  : internet ? 'В этом коде только ключ. Для связи через разные сети дождитесь интернет-QR.'
                   : 'В коде только ключ контакта. Для связи через LTE включите обнаружение через интернет.'}</Text>
+              {waiting && <Pressable hitSlop={6} onPress={() => setKeyOnly(true)}>
+                <Text style={s.pillLabel}>Показать только ключ</Text>
+              </Pressable>}
               {!via && (
                 <Pressable hitSlop={8} onPress={() => { onClose(); router.push('/settings/network') }}>
                   <Text style={s.pillLabel}>Настройки сети</Text>
@@ -175,7 +183,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
                 </GlassView>
                 <Text style={s.toolLabel}>Сканировать</Text>
               </Pressable>
-              <Pressable style={s.toolItem} disabled={!link} onPress={handleShare}>
+              <Pressable style={[s.toolItem, !link && { opacity: 0.4 }]} disabled={!link} onPress={handleShare}>
                 <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
                   <Ionicons name="share-outline" size={26} color="#fff" />
                 </GlassView>
