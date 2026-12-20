@@ -262,6 +262,7 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       AsyncStorage.getItem(avatarIdKey(fingerprint)),
       AsyncStorage.getItem(usernameKey(fingerprint)),
     ])
+    if (!hasIdentity() || cryptoCoreFingerprint() !== fingerprint) return
 
     // A P2P/ledger startup failure must never block onboarding — the
     // identity itself (fingerprint/publicKey, both purely local) is
@@ -373,6 +374,8 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     if (storedUsername) {
       queryLedgerUsernameOwner(storedUsername)
         .then((owner) => {
+          if (get().fingerprint !== fingerprint || get().username !== storedUsername ||
+              !hasIdentity() || cryptoCoreFingerprint() !== fingerprint) return
           if (owner.status === 'found' && owner.ownerPublicKeyBase64 === get().publicKey) return
           if (owner.status === 'found') {
             AsyncStorage.removeItem(usernameKey(fingerprint)).catch(() => {})
@@ -421,12 +424,14 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
   // owns the actual submit/confirm flow, since it needs to show
   // fine-grained progress this store doesn't track.
   persistUsername: async (username) => {
-    const key = usernameKey(get().fingerprint)
+    const fingerprint = get().fingerprint
+    const key = usernameKey(fingerprint)
     if (username) {
       await AsyncStorage.setItem(key, username)
     } else {
       await AsyncStorage.removeItem(key)
     }
+    if (get().fingerprint !== fingerprint) return
     set({ username: username || null })
     scheduleRecoveryBackupPublish()
   },

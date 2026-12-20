@@ -10,8 +10,11 @@ import {
   p2pLocalPeerId,
   p2pLastStartupErrorDescription,
   p2pListenAddresses,
+  queryLedgerChainTip,
+  requestLedgerChainSync,
 } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork } from '../../store/network'
+import { useProfileStore } from '../../store/profile'
 
 /**
  * What the network layer is actually doing — the screen that makes a
@@ -86,6 +89,36 @@ export default function NetworkScreen() {
   const [relayAddress, setRelayAddress] = useState('')
   const [dialMessage, setDialMessage] = useState<string | null>(null)
   const [requestedPeer, setRequestedPeer] = useState<string | null>(null)
+  const account = useProfileStore(s => s.fingerprint)
+  const [syncMessage, setSyncMessage] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const syncPeer = ledgerPeers.find(peerId => connectedPeers.includes(peerId))
+
+  useEffect(() => {
+    setChecking(false)
+    setSyncMessage(null)
+    // The node can have a persisted tip even if no blocks arrived this run.
+    // Its response also updates the fingerprint-scoped network store.
+    if (account) queryLedgerChainTip().catch(() => {})
+  }, [account])
+
+  async function checkLedger() {
+    if (!syncPeer || checking) return
+    setChecking(true)
+    setSyncMessage(null)
+    try {
+      const height = await requestLedgerChainSync(syncPeer)
+      if (account === useProfileStore.getState().fingerprint) {
+        setSyncMessage(`Проверка завершена. Высота локальной цепочки — ${height}.`)
+      }
+    } catch {
+      if (account === useProfileStore.getState().fingerprint) {
+        setSyncMessage('Проверка не удалась. Попробуйте ещё раз после подключения к узлу SpiritChat.')
+      }
+    } finally {
+      if (account === useProfileStore.getState().fingerprint) setChecking(false)
+    }
+  }
 
   function connectToRelay() {
     const address = relayAddress.trim()
@@ -139,6 +172,7 @@ export default function NetworkScreen() {
         </Section>
 
         <Section title="Узел">
+          <Field label="Активный аккаунт" value={account} />
           <Field label="Состояние" value={snapshot.ready ? 'запущен' : 'не запущен'} />
           {snapshot.startupError ? (
             <Field label="Ошибка запуска" value={snapshot.startupError} mono />
@@ -151,9 +185,15 @@ export default function NetworkScreen() {
           <Field label="Узлы SpiritChat" value={String(ledgerPeers.length)} />
           <Field label="Связь с mix-ретрансляторами" value={String(knownMixRelays.filter(id => connectedPeers.includes(id)).length)} />
           <Field label="Реестр имён" value={
-            syncedAt !== null ? 'Проверен по цепочке пира' : ledgerPeers.length ? 'Ожидает синхронизации' : 'Ожидает узел SpiritChat'
+            lastSyncFailure ? 'Последняя проверка не удалась' : syncedAt !== null ? 'Проверен по цепочке пира' : ledgerPeers.length ? 'Ожидает синхронизации' : 'Ожидает узел SpiritChat'
           } />
           {lastSyncFailure ? <Text style={s.hint}>Ошибка синхронизации — {lastSyncFailure}</Text> : null}
+          {syncPeer ? (
+            <Pressable onPress={checkLedger} accessibilityRole="button" disabled={checking}>
+              <Text style={s.connectLabel}>{checking ? 'Проверяем реестр…' : 'Синхронизировать реестр имён'}</Text>
+            </Pressable>
+          ) : null}
+          {syncMessage ? <Text style={s.hint}>{syncMessage}</Text> : null}
         </Section>
 
         <Section title={`Соединения (${connectedPeers.length})`}>

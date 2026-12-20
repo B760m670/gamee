@@ -30,6 +30,9 @@ export default function ChatsScreen() {
   const contacts = useContactsStore(s => s.contacts)
   const groups = useGroupStore(s => s.groups)
   const myPeerId = useProfileStore(s => s.peerId)
+  const myKey = useProfileStore(s => s.publicKey)
+  const myFingerprint = useProfileStore(s => s.fingerprint)
+  const multipleAccounts = useProfileStore(s => s.accounts.length > 1)
 
   const [query, setQuery] = useState('')
   const [qrVisible, setQrVisible] = useState(false)
@@ -44,10 +47,9 @@ export default function ChatsScreen() {
   }
 
   const { results: rawResults, loading: searching, error, hasSynced } = useUsernameSearch(isContactLink ? '' : query)
-  // Never let someone find and message their own account — a self-lookup
-  // always resolves (this device published its own claim), but there is
-  // no legitimate reason to open a "chat" with yourself.
-  const results = useMemo(() => rawResults.filter(u => u.peerId !== myPeerId), [rawResults, myPeerId])
+  // The ledger resolves at most one owner. A self-match is a real result,
+  // even when the local node hasn't reported its peer ID yet.
+  const isSelf = rawResults.some(u => u.publicKeyBase64 === myKey || (!!myPeerId && u.peerId === myPeerId))
   // A conversation a stranger started stays out of the inbox until this
   // device consents to it — see docs/consent-and-moderation.md. Being in
   // Contacts counts as consent already given, which is why that check lives
@@ -142,6 +144,9 @@ export default function ChatsScreen() {
         ) : null}
       </View>
 
+      {active && multipleAccounts ? (
+        <Text style={s.account}>Активный аккаунт · {myFingerprint}</Text>
+      ) : null}
       {active ? (
         isContactLink ? (
           <View style={s.hint}>
@@ -168,17 +173,30 @@ export default function ChatsScreen() {
           <View style={s.hint}>
             <Text style={s.errorText}>{error}</Text>
           </View>
-        ) : results.length === 0 ? (
+        ) : isSelf ? (
+          <View style={s.hint}>
+            <Ionicons name="person-circle-outline" size={40} color="#a1a1aa" />
+            <Text style={s.hintText}>@{term} принадлежит вашему активному аккаунту</Text>
+            {multipleAccounts ? (
+              <Pressable onPress={() => router.push('/settings/accounts')} hitSlop={12}>
+                <Text style={s.linkText}>Переключить аккаунт</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : rawResults.length === 0 ? (
           <View style={s.hint}>
             <Ionicons name="search" size={40} color="#27272a" />
-            <Text style={s.hintText}>{hasSynced ? 'Имя не найдено в реестре' : 'Реестр имён ещё не синхронизирован'}</Text>
+            <Text style={s.hintText}>В локальном реестре пока нет @{term}</Text>
             <Text style={s.hintSubtext}>
-              {hasSynced ? 'Проверьте точное @имя собеседника.' : 'Проверьте подключение в разделе «Настройки → Сеть».'}
+              {hasSynced ? 'Проверьте написание имени или попросите ссылку на контакт.' : 'Синхронизация с узлом SpiritChat ещё не подтверждена.'}
             </Text>
+            <Pressable onPress={() => router.push('/settings/network')} hitSlop={12}>
+              <Text style={s.linkText}>Проверить синхронизацию</Text>
+            </Pressable>
           </View>
         ) : (
           <FlatList
-            data={results}
+            data={rawResults}
             keyExtractor={u => u.peerId}
             renderItem={({ item }) => <UserListItem user={item} onPress={openFoundUser} />}
             keyboardShouldPersistTaps="handled"
@@ -273,6 +291,7 @@ const s = StyleSheet.create({
     backgroundColor: '#1c1c1e', borderRadius: 12,
   },
   searchInput: { flex: 1, color: '#fff', fontSize: 16, height: '100%', padding: 0 },
+  account: { color: '#a1a1aa', fontSize: 13, fontVariant: ['tabular-nums'], marginHorizontal: 18, marginBottom: 8 },
 
   empty:     { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 80 },
   emptyText: { color: '#52525b', fontSize: 16 },
@@ -284,8 +303,8 @@ const s = StyleSheet.create({
   },
 
   hint:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60, paddingHorizontal: 32 },
-  hintText:     { color: '#52525b', fontSize: 15, textAlign: 'center' },
-  hintSubtext:  { color: '#3f3f46', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  hintText:     { color: '#d4d4d8', fontSize: 15, textAlign: 'center' },
+  hintSubtext:  { color: '#a1a1aa', fontSize: 13, textAlign: 'center', lineHeight: 18 },
   linkText:     { color: '#549bff', fontSize: 17, fontWeight: '600' },
   errorText:    { color: '#f87171', fontSize: 15 },
 })

@@ -628,6 +628,19 @@ function randomNonce(length: number): Uint8Array {
   return bytes
 }
 
+// The general UI listener follows whichever account is active at delivery.
+// A pending ledger request belongs to the account that started it, even
+// when two local nodes are looking up the same name at the same time.
+function listenForLedgerReply(listener: (event: P2pEvent) => void) {
+  if (!hasIdentity()) return () => {}
+  const account = fingerprint()
+  return addP2pEventListener(event => {
+    if (event.selfFingerprint !== undefined && event.selfFingerprint !== account) return
+    if (event.selfFingerprint === undefined && (!hasIdentity() || fingerprint() !== account)) return
+    listener(event)
+  })
+}
+
 /**
  * This node's own current `@username` ledger chain tip — needed as the
  * anchor for a new claim (see `submitLedgerUsernameClaim`). Answered
@@ -641,7 +654,7 @@ export function queryLedgerChainTip(timeoutMs = 10_000): Promise<{ height: numbe
       reject(new Error('Chain tip query timed out'))
     }, timeoutMs)
 
-    const unsubscribe = addP2pEventListener((event) => {
+    const unsubscribe = listenForLedgerReply((event) => {
       if (event.type === 'chainTipChanged') {
         clearTimeout(timer)
         unsubscribe()
@@ -688,7 +701,7 @@ export function queryLedgerUsernameOwner(username: string, timeoutMs = 10_000): 
       reject(new Error('Username owner query timed out'))
     }, timeoutMs)
 
-    const unsubscribe = addP2pEventListener((event) => {
+    const unsubscribe = listenForLedgerReply((event) => {
       if (event.type === 'usernameOwnerResolved' && event.username === username) {
         clearTimeout(timer)
         unsubscribe()
@@ -725,10 +738,12 @@ export function queryLedgerUsernameOwner(username: string, timeoutMs = 10_000): 
  * `found` result from a different key as taken — this call itself
  * doesn't check.
  */
-export function submitLedgerUsernameClaim(username: string, timeoutMs = 10_000): Promise<void> {
+export async function submitLedgerUsernameClaim(username: string, timeoutMs = 10_000): Promise<void> {
+  const account = fingerprint()
   return queryLedgerChainTip().then(
     (tip) =>
       new Promise<void>((resolve, reject) => {
+        if (fingerprint() !== account) throw new Error('Аккаунт изменился')
         const transactionBytes = NativeCryptoCore.ledgerBuildUsernameClaim(
           username,
           tip.height,
@@ -741,7 +756,7 @@ export function submitLedgerUsernameClaim(username: string, timeoutMs = 10_000):
           resolve()
         }, timeoutMs)
 
-        const unsubscribe = addP2pEventListener((event) => {
+        const unsubscribe = listenForLedgerReply((event) => {
           if (event.type === 'ledgerSubmissionRejected') {
             clearTimeout(timer)
             unsubscribe()
@@ -767,7 +782,7 @@ export function requestLedgerChainSync(peerId: string, timeoutMs = 30_000): Prom
       reject(new Error('Chain sync timed out'))
     }, timeoutMs)
 
-    const unsubscribe = addP2pEventListener((event) => {
+    const unsubscribe = listenForLedgerReply((event) => {
       if (event.type === 'chainSyncCompleted' && event.peerId === peerId) {
         clearTimeout(timer)
         unsubscribe()

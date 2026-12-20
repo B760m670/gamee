@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useAccountNetwork } from '../store/network'
+import { useAccountNetwork, useNetworkStore } from '../store/network'
 import { useProfileStore } from '../store/profile'
-import { queryLedgerUsernameOwner } from '../modules/spiritchat-crypto-core'
+import { fingerprint as activeFingerprint, queryLedgerUsernameOwner } from '../modules/spiritchat-crypto-core'
+import { validateUsername } from '../utils/username'
 
 export interface FoundUser {
   peerId: string
@@ -25,43 +26,77 @@ export function normalizeUsernameQuery(raw: string): string {
  * (this node's local chain view not being caught up yet).
  */
 export function useUsernameSearch(query: string) {
-  const [results, setResults] = useState<FoundUser[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState<string | null>(null)
+  const [answer, setAnswer] = useState<{
+    account: string
+    name: string
+    results: FoundUser[]
+    error: string | null
+  } | null>(null)
   const fingerprint = useProfileStore(s => s.fingerprint)
-  const chainHash = useAccountNetwork(s => s.chainHash)
-  const syncedAt = useAccountNetwork(s => s.syncedAt)
+  const hasSynced = useAccountNetwork(s => s.syncedAt !== null && !s.lastSyncFailure)
   const normalized = normalizeUsernameQuery(query)
+  const validation = validateUsername(normalized)
 
   useEffect(() => {
-    setResults([])
-    setError(null)
-    if (normalized.length < 5 || !/^[a-z0-9_]+$/.test(normalized)) {
-      setLoading(false)
-      return
-    }
+    setAnswer(null)
+    if (!fingerprint || validation) return
 
     let cancelled = false
-    setLoading(true)
-    const timer = setTimeout(async () => {
+    let queued = false
+    let busy = false
+    let timer: ReturnType<typeof setTimeout>
+    const scope = { account: fingerprint, name: normalized }
+
+    // Coalesce tip changes without postponing the first read or clearing
+    // an existing answer while the same account rechecks it.
+    async function read() {
       try {
+        // The native slot changes before the async profile reload completes.
+        if (activeFingerprint() !== fingerprint) return
         const owner = await queryLedgerUsernameOwner(normalized)
         if (cancelled) return
-        setResults(owner.status === 'found'
+        const results = owner.status === 'found'
           ? [{ peerId: owner.peerId, fingerprint: owner.fingerprint, publicKeyBase64: owner.ownerPublicKeyBase64, username: normalized }]
-          : [])
+          : []
+        setAnswer({ ...scope, results, error: null })
       } catch {
-        if (!cancelled) setError('Не удалось проверить локальный реестр имён')
+        if (!cancelled) setAnswer({ ...scope, results: [], error: 'Не удалось проверить локальный реестр имён' })
       } finally {
-        if (!cancelled) setLoading(false)
+        busy = false
+        if (!cancelled && queued) schedule()
       }
-    }, 350)
+    }
+
+    function schedule() {
+      queued = true
+      if (busy) return
+      busy = true
+      timer = setTimeout(() => {
+        queued = false
+        void read()
+      }, 350)
+    }
+    schedule()
+    const unsubscribe = useNetworkStore.subscribe((next, prev) => {
+      const current = next.accounts[fingerprint]
+      const previous = prev.accounts[fingerprint]
+      if (current?.chainHash !== previous?.chainHash || current?.syncedAt !== previous?.syncedAt) schedule()
+    })
 
     return () => {
       cancelled = true
+      unsubscribe()
       clearTimeout(timer)
     }
-  }, [normalized, fingerprint, chainHash, syncedAt])
+  }, [normalized, fingerprint, validation])
 
-  return { results, loading, error, hasSynced: syncedAt !== null }
+  // Effects run after render. Never expose the previous account's answer,
+  // even for the first frame after a switch with an unchanged search box.
+  const current = answer?.account === fingerprint && answer.name === normalized ? answer : null
+  return {
+    results: current?.results ?? [],
+    loading: !!fingerprint && !validation && !current,
+    error: validation ?? current?.error ?? null,
+    hasSynced,
+  }
 }
