@@ -135,6 +135,9 @@ const NativeCryptoCore = requireNativeModule<
     p2pIsReady(): boolean
     p2pLastStartupErrorDescription(): string | null
     p2pListenAddresses(): string[]
+    p2pInternetEnabled(): boolean
+    p2pConfigureInternet(peerId: string, enabled: boolean, username: string): void
+    p2pFindInternetUsername(peerId: string, username: string): void
     allowsDirectDelivery(): boolean
     setAllowsDirectDelivery(allowed: boolean): void
     p2pDial(peerId: string, knownAddresses: string[]): void
@@ -357,6 +360,18 @@ export function p2pLastStartupErrorDescription(): string | null {
  */
 export function p2pListenAddresses(): string[] {
   return NativeCryptoCore.p2pListenAddresses()
+}
+
+export function internetEnabled(): boolean {
+  try { return NativeCryptoCore.p2pInternetEnabled() } catch { return false }
+}
+
+export function configureInternet(peerId: string, enabled: boolean, username: string | null) {
+  NativeCryptoCore.p2pConfigureInternet(peerId, enabled, username ?? '')
+}
+
+export function findInternetUsername(peerId: string, username: string) {
+  NativeCryptoCore.p2pFindInternetUsername(peerId, username)
 }
 
 /**

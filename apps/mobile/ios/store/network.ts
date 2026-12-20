@@ -3,6 +3,8 @@ import type { P2pEvent } from '../modules/spiritchat-crypto-core'
 import { useProfileStore } from './profile'
 
 interface NetworkSnapshot {
+  internetEnabled: boolean
+  reservationError: string | null
   connectedPeers: string[]
   ledgerPeers: string[]
   knownMixRelays: string[]
@@ -15,6 +17,8 @@ interface NetworkSnapshot {
 }
 
 const EMPTY: NetworkSnapshot = {
+  internetEnabled: false,
+  reservationError: null,
   connectedPeers: [],
   ledgerPeers: [],
   knownMixRelays: [],
@@ -32,6 +36,10 @@ function addPeer(peers: string[], peerId: string) {
 
 function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnapshot {
   switch (event.type) {
+    case 'relayReservationFailed':
+      return { ...snapshot, reservationError: event.reason }
+    case 'listeningOn':
+      return event.address.includes('/p2p-circuit') ? { ...snapshot, reservationError: null } : snapshot
     case 'peerConnected':
       return { ...snapshot, connectedPeers: addPeer(snapshot.connectedPeers, event.peerId) }
     case 'peerIdentified':
@@ -63,11 +71,17 @@ function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnap
 
 interface NetworkState {
   accounts: Record<string, NetworkSnapshot>
+  setInternet: (account: string, enabled: boolean) => void
   handleEvent: (event: P2pEvent) => void
 }
 
 export const useNetworkStore = create<NetworkState>((set) => ({
   accounts: {},
+  setInternet: (account, enabled) => set(state => ({
+    accounts: { ...state.accounts, [account]: {
+      ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, reservationError: null,
+    } },
+  })),
   handleEvent: (event) => {
     const fingerprint = event.selfFingerprint
     if (!fingerprint) return

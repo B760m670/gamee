@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
   ActivityIndicator, Keyboard, Alert, StyleSheet,
@@ -6,7 +6,9 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { linkKey } from '../../utils/contactLink'
+import { linkKey, linkRoute } from '../../utils/contactLink'
+import { findInternetUsername } from '../../modules/spiritchat-crypto-core'
+import { useAccountNetwork } from '../../store/network'
 import { QrCodeModal } from '../../components/QrCodeModal'
 import { UserListItem } from '../../components/UserListItem'
 import { ConversationRow } from '../../components/ConversationRow'
@@ -15,6 +17,37 @@ import { useChatStore } from '../../store/chat'
 import { useGroupStore } from '../../store/groups'
 import { useProfileStore } from '../../store/profile'
 import { useContactsStore } from '../../store/contacts'
+
+// An internet lookup is a separate action. Never send partial search text
+// to providers while the user is typing. Results come from the ledger hook.
+function InternetLookup({ peerId, term }: { peerId: string; term: string }) {
+  const enabled = useAccountNetwork(s => s.internetEnabled)
+  const [status, setStatus] = useState<'idle' | 'checking' | 'timeout' | 'error'>('idle')
+  useEffect(() => {
+    if (status !== 'checking') return
+    const timer = setTimeout(() => setStatus('timeout'), 60_000)
+    return () => clearTimeout(timer)
+  }, [status])
+  if (!enabled) return <Text style={s.hintSubtext}>Для поиска через LTE включите обнаружение через интернет в разделе «Сеть».</Text>
+  function lookup() {
+    try {
+      findInternetUsername(peerId, term)
+      setStatus('checking')
+    } catch { setStatus('error') }
+  }
+  return (
+    <>
+      <Pressable onPress={lookup} disabled={status === 'checking'} accessibilityRole="button">
+        <Text style={s.linkText}>{status === 'checking' ? 'Ищем узел и проверяем реестр…' : 'Искать через интернет'}</Text>
+      </Pressable>
+      <Text style={s.hintSubtext}>
+        {status === 'error' ? 'Не удалось запустить поиск.'
+          : status === 'timeout' ? 'Имя пока не подтверждено. Попросите собеседника показать свежий QR-код.'
+            : 'По запросу в публичной сети можно узнать, какое имя вы ищете.'}
+      </Text>
+    </>
+  )
+}
 
 // Deliberately a plain, always-in-flow search field — not a hidden,
 // pull-to-reveal trigger that opens a separate absolutely-positioned
@@ -41,9 +74,10 @@ export default function ChatsScreen() {
   const key = linkKey(query)
   function inspectContact() {
     if (!key) return
+    const via = linkRoute(query)
     Keyboard.dismiss()
     setQuery('')
-    router.push({ pathname: '/contact/v1/[key]', params: { key } })
+    router.push({ pathname: '/contact/v1/[key]', params: { key, ...(via ? { via } : {}) } })
   }
 
   const { results: rawResults, loading: searching, error, hasSynced } = useUsernameSearch(isContactLink ? '' : query)
@@ -190,6 +224,7 @@ export default function ChatsScreen() {
             <Text style={s.hintSubtext}>
               {hasSynced ? 'Проверьте написание имени или попросите ссылку на контакт.' : 'Синхронизация с узлом SpiritChat ещё не подтверждена.'}
             </Text>
+            <InternetLookup key={myPeerId + ':' + term} peerId={myPeerId} term={term} />
             <Pressable onPress={() => router.push('/settings/network')} hitSlop={12}>
               <Text style={s.linkText}>Проверить синхронизацию</Text>
             </Pressable>

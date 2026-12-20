@@ -9,7 +9,9 @@ import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
 import { useRouter } from 'expo-router'
-import { contactLink, linkKey } from '../utils/contactLink'
+import { contactLink, invitationRoute, linkKey, linkRoute } from '../utils/contactLink'
+import { p2pListenAddresses } from '../modules/spiritchat-crypto-core'
+import { useAccountNetwork } from '../store/network'
 import { Avatar } from './Avatar'
 import { useProfileStore } from '../store/profile'
 
@@ -36,7 +38,11 @@ type Props = {
 export function QrCodeModal({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const link = contactLink(useProfileStore(s => s.publicKey))
+  const peerId = useProfileStore(s => s.peerId)
+  const internet = useAccountNetwork(s => s.internetEnabled)
+  const [reservation, setReservation] = useState<{ peer: string; via: string } | null>(null)
+  const via = internet && reservation?.peer === peerId ? reservation.via : null
+  const link = contactLink(useProfileStore(s => s.publicKey), via)
   const { displayName, fingerprint, avatarLocalPath } = useProfileStore(s => ({
     displayName:     s.displayName,
     fingerprint:     s.fingerprint,
@@ -45,6 +51,19 @@ export function QrCodeModal({ visible, onClose }: Props) {
   const [permission, requestPermission] = useCameraPermissions()
   const [scanning, setScanning] = useState(false)
   const didScan = useRef(false)
+
+  useEffect(() => {
+    setReservation(null)
+    if (!visible || !internet || !peerId) return
+    function refresh() {
+      let route: string | null = null
+      try { route = invitationRoute(p2pListenAddresses(), peerId) } catch {}
+      setReservation(route ? { peer: peerId, via: route } : null)
+    }
+    refresh()
+    const timer = setInterval(refresh, 2000)
+    return () => clearInterval(timer)
+  }, [visible, internet, peerId])
 
   useEffect(() => {
     if (!visible) setScanning(false)
@@ -81,7 +100,8 @@ export function QrCodeModal({ visible, onClose }: Props) {
       return
     }
     onClose()
-    router.push({ pathname: '/contact/v1/[key]', params: { key } })
+    const route = linkRoute(data)
+    router.push({ pathname: '/contact/v1/[key]', params: { key, ...(route ? { via: route } : {}) } })
   }
 
   return (
@@ -137,7 +157,15 @@ export function QrCodeModal({ visible, onClose }: Props) {
                   color="black"
                 />
               </View> : null}
-              <Text style={s.shareHint}>Собеседник может отсканировать код или вставить ссылку в поиск на вкладке «Чаты».</Text>
+              <Text style={s.shareHint}>{via
+                ? 'Интернет-QR готов. В коде есть адрес ретранслятора. Оставьте приложение открытым.'
+                : internet ? 'Пока в коде только ключ контакта. Ждём маршрут для связи через интернет.'
+                  : 'В коде только ключ контакта. Для связи через LTE включите обнаружение через интернет.'}</Text>
+              {!via && (
+                <Pressable hitSlop={8} onPress={() => { onClose(); router.push('/settings/network') }}>
+                  <Text style={s.pillLabel}>Настройки сети</Text>
+                </Pressable>
+              )}
             </View>
 
             <View style={s.toolbar}>

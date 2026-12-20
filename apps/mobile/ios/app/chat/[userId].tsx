@@ -8,6 +8,7 @@ import { GlassView } from 'expo-glass-effect'
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { allowsDirectDelivery } from '../../modules/spiritchat-crypto-core'
+import { useAccountNetwork } from '../../store/network'
 import { PeerAvatar } from '../../components/PeerAvatar'
 import { MessageBubble } from '../../components/MessageBubble'
 import { ChatInputBar } from '../../components/ChatInputBar'
@@ -41,6 +42,8 @@ export default function ChatScreen() {
 
   const [ready, setReady] = useState(false)
   const [directAllowed, setDirectAllowed] = useState(false)
+  const connected = useAccountNetwork(s => s.connectedPeers.includes(peerId))
+  const discoverable = useAccountNetwork(s => s.internetEnabled)
   useFocusEffect(useCallback(() => {
     setDirectAllowed(allowsDirectDelivery())
   }, []))
@@ -125,6 +128,14 @@ export default function ChatScreen() {
       {ready && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
           <Text style={s.noticeText}>Для первого сообщения разрешите прямую доставку в настройках конфиденциальности. Собеседник должен быть в сети.</Text>
+          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+        </Pressable>
+      )}
+      {ready && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
+        <Pressable style={s.notice} onPress={() => router.push('/settings/network')} accessibilityRole="button">
+          <Text style={s.noticeText}>{discoverable
+            ? 'Нет связи с устройством. Оставьте SpiritChat открытым на обоих телефонах и проверьте маршрут в разделе «Сеть».'
+            : 'Устройство не подключено. Для разных сетей включите обнаружение через интернет на обоих телефонах.'}</Text>
           <Ionicons name="chevron-forward" size={16} color="#77adff" />
         </Pressable>
       )}

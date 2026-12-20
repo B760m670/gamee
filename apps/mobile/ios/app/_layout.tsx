@@ -8,6 +8,8 @@ import { StatusBar } from 'expo-status-bar'
 import { useFonts, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-fonts/nunito'
 import {
   addP2pEventListener,
+  configureInternet,
+  internetEnabled,
   addChatEventListener,
 } from '../modules/spiritchat-crypto-core'
 import { useProfileStore, handleRecoveryBackupEvent } from '../store/profile'
@@ -71,6 +73,17 @@ export default function RootLayout() {
   const [fontsLoaded] = useFonts({ Nunito_700Bold, Nunito_800ExtraBold })
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
+  const username = useProfileStore(s => s.username)
+  useEffect(() => {
+    if (!fingerprint || !peerId) return
+    try {
+      const enabled = internetEnabled()
+      if (enabled) configureInternet(peerId, true, username)
+      useNetworkStore.getState().setInternet(fingerprint, enabled)
+    } catch {
+      useNetworkStore.getState().setInternet(fingerprint, false)
+    }
+  }, [fingerprint, peerId, username])
 
   // Chat events are handled entirely in the stores (see store/chat.ts and
   // store/groups.ts) — this just wires the native event stream to both,

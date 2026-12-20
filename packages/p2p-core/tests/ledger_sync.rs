@@ -12,6 +12,10 @@ use spiritchat_ledger_core::difficulty::{expand_target, INITIAL_DIFFICULTY_BITS}
 use spiritchat_ledger_core::{Block, BlockHeader, Transaction};
 use spiritchat_p2p_core::{Command, P2pEvent, P2pNode};
 
+// These integration tests use real mDNS. Parallel scenarios on the same
+// interface otherwise discover one another and merge their unrelated ledgers.
+static NETWORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// How long any single "wait for a network event" loop below is allowed
 /// to run before the test fails outright — without this, a real bug that
 /// makes an expected event never arrive hangs the test process forever
@@ -86,6 +90,7 @@ fn mine_block_two(parent: &Block, transactions: Vec<Transaction>, timestamp: u64
 
 #[tokio::test]
 async fn a_mined_block_propagates_over_gossip_to_a_connected_peer() {
+    let _network = NETWORK.lock().await;
     let alice_ledger_dir = tempfile::tempdir().unwrap();
     let bob_ledger_dir = tempfile::tempdir().unwrap();
     let mut alice =
@@ -191,6 +196,7 @@ async fn a_mined_block_propagates_over_gossip_to_a_connected_peer() {
 
 #[tokio::test]
 async fn a_peer_that_missed_blocks_catches_up_via_request_chain_sync() {
+    let _network = NETWORK.lock().await;
     let alice_ledger_dir = tempfile::tempdir().unwrap();
     let bob_ledger_dir = tempfile::tempdir().unwrap();
     let mut alice =
@@ -310,6 +316,21 @@ async fn a_peer_that_missed_blocks_catches_up_via_request_chain_sync() {
 
 #[tokio::test]
 async fn a_fresh_peer_syncs_past_the_first_block_batch() {
+    sync_name_after_first_batch(None).await;
+}
+
+#[tokio::test]
+async fn independently_mined_ledgers_find_the_last_shared_block() {
+    sync_name_after_first_batch(Some(4)).await;
+}
+
+#[tokio::test]
+async fn unrelated_phone_ledgers_can_sync_starting_at_genesis() {
+    sync_name_after_first_batch(Some(0)).await;
+}
+
+async fn sync_name_after_first_batch(fork: Option<u64>) {
+    let _network = NETWORK.lock().await;
     use spiritchat_ledger_core::{ChainStore, TARGET_BLOCK_TIME_SECS};
 
     let source_dir = tempfile::tempdir().unwrap();
@@ -318,10 +339,12 @@ async fn a_fresh_peer_syncs_past_the_first_block_batch() {
     let last_height = 33; // One more than the client requests per batch.
     let now = real_now();
     let claimant = identity(42);
-    {
-        let mut store = ChainStore::open(&source_path).unwrap();
+    let client_path = client_dir.path().join("ledger.redb");
+    for (path, limit, is_client) in [(&source_path, last_height, false), (&client_path, 11, true)] {
+        if is_client && fork.is_none() { continue; }
+        let mut store = ChainStore::open(path).unwrap();
         let genesis_timestamp = Block::genesis().header.timestamp;
-        for height in 1..=last_height {
+        for height in 1..=limit {
             let previous = store.tip_hash();
             let transactions = if height == last_height {
                 vec![Transaction::new_claim(&claimant, "afterbatch", height, previous, [1; 8]).unwrap()]
@@ -338,7 +361,7 @@ async fn a_fresh_peer_syncs_past_the_first_block_batch() {
                 tx_commitment: Block::compute_tx_commitment(&transactions),
                 difficulty_target: difficulty,
                 nonce: 0,
-                miner_public_key: [0; 32],
+                miner_public_key: [u8::from(is_client && height > fork.unwrap_or_default()); 32],
             };
             while !header.hash().meets_target(&target) {
                 header.nonce += 1;
@@ -347,8 +370,9 @@ async fn a_fresh_peer_syncs_past_the_first_block_batch() {
         }
     }
 
-    let mut source = P2pNode::spawn_with_bootstrap([31; 32], vec![], source_path).unwrap();
-    let mut client = P2pNode::spawn_with_bootstrap([32; 32], vec![], client_dir.path().join("ledger.redb")).unwrap();
+    let seed = 31 + 2 * fork.map_or(0, |h| h as u8 + 1);
+    let mut source = P2pNode::spawn_with_bootstrap([seed; 32], vec![], source_path).unwrap();
+    let mut client = P2pNode::spawn_with_bootstrap([seed + 1; 32], vec![], client_path).unwrap();
     let source_id = source.local_peer_id();
     let address = tokio::time::timeout(WAIT_TIMEOUT, async {
         while let Some(event) = source.next_event().await {

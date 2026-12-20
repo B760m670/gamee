@@ -45,6 +45,8 @@ use crate::mix;
 use crate::rendezvous;
 use crate::username;
 
+mod internet;
+
 /// How often this node emits one piece of Loopix-style dummy traffic
 /// (drop cover or loop, chosen at random each time) toward a randomly
 /// chosen currently-connected mix peer — deliberately modest for now.
@@ -552,6 +554,7 @@ type StampedMailboxDeposit = (mailbox::MailboxDeposit, Option<FirstHopReceipt>);
 
 #[derive(Default)]
 struct Pending {
+    internet: internet::Discovery,
     resolve_peer: HashMap<QueryId, PeerId>,
     resolve_for_dial: HashMap<QueryId, PeerId>,
     circuit_listener: Option<libp2p::core::transport::ListenerId>,
@@ -812,6 +815,8 @@ async fn run_event_loop(
     let (mix_forward_tx, mut mix_forward_rx) = mpsc::unbounded_channel::<(PeerId, MixMessage)>();
     let mut dummy_traffic_interval = tokio::time::interval(MIX_DUMMY_TRAFFIC_INTERVAL);
     let mut public_relay_discovery_interval = tokio::time::interval(PUBLIC_RELAY_DISCOVERY_INTERVAL);
+    let mut internet_tick = tokio::time::interval(Duration::from_secs(3));
+    internet_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Every address this node is currently listening on, accumulated from
     // `NewListenAddr`, and re-published into the DHT on the interval above
     // — see `announce_own_addresses`.
@@ -966,6 +971,9 @@ async fn run_event_loop(
                     announce_own_addresses(&mut swarm, &mut pending, &own_listen_addresses);
                 }
             }
+            _ = internet_tick.tick(), if pending.internet.enabled => {
+                internet::maintain(&mut swarm, &mut pending, &chain_store, &own_listen_addresses, &events);
+            }
             _ = public_relay_discovery_interval.tick() => {
                 // Self-healing for the bootstrap gap public_relay.rs
                 // describes: only while this node can't originate mix
@@ -1064,6 +1072,14 @@ fn handle_command(
     command: Command,
 ) {
     match command {
+        Command::ConfigureInternet { enabled, username } => {
+            internet::configure(swarm, pending, enabled, username);
+        }
+        Command::FindInternetUsername { username } => {
+            if pending.internet.enabled {
+                pending.internet.find_name(swarm, &username);
+            }
+        }
         Command::Dial { peer, known_addresses } => {
             if swarm.is_connected(&peer) {
                 return;
@@ -1411,6 +1427,7 @@ fn handle_swarm_event(
         // switching networks produces the same shape.
         SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
             if num_established == 0 {
+                pending.internet.disconnected(peer_id);
                 pending.ledger_peers.remove(&peer_id);
                 pending.outbound_addresses.remove(&peer_id);
                 known_mix_relays.remove(&mix::node_address_for(&peer_id.to_bytes()));
@@ -1482,6 +1499,11 @@ fn handle_swarm_event(
             }
             let supports_chain_sync = info.protocols.contains(&ledger::CHAIN_SYNC_PROTOCOL);
             let supports_circuits = info.protocols.iter().any(|p| p.as_ref() == "/libp2p/circuit/relay/0.2.0/hop");
+            if supports_circuits && !supports_chain_sync {
+                if let Some(address) = pending.outbound_addresses.get(&peer_id) {
+                    pending.internet.remember_relay(peer_id, address);
+                }
+            }
             if supports_chain_sync && supports_circuits && pending.circuit_listener.is_none()
                 && swarm.behaviour().circuit_relay.as_ref().is_none()
             {
@@ -1568,9 +1590,13 @@ fn handle_public_kad_event(
     events: &mpsc::UnboundedSender<P2pEvent>,
     event: kad::Event,
 ) {
-    let kad::Event::OutboundQueryProgressed { id, result, .. } = event else {
+    let kad::Event::OutboundQueryProgressed { id, result, step, .. } = event else {
         return;
     };
+
+    if internet::on_query(swarm, pending, events, id, &result, step.last) {
+        return;
+    }
 
     match result {
         QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders { providers, .. })) => {
@@ -1687,7 +1713,7 @@ fn handle_kad_event(
         }
         QueryResult::GetRecord(Err(_)) => {
             if let Some(peer) = pending.resolve_for_dial.remove(&id) {
-                if !swarm.is_connected(&peer) {
+                if !swarm.is_connected(&peer) && !pending.internet.find_peer(swarm, peer) {
                     dial_peer(swarm, peer, Vec::new(), events);
                 }
             } else if let Some(peer) = pending.resolve_peer.remove(&id) {
@@ -2494,7 +2520,21 @@ struct ChainSyncBatch {
     peer: PeerId,
     from_height: u64,
     count: u32,
-    target_height: u64,
+    target: SyncTarget,
+    phase: SyncPhase,
+}
+
+#[derive(Clone, Copy)]
+struct SyncTarget {
+    height: u64,
+    hash: Hash32,
+}
+
+enum SyncPhase {
+    // Locate the common prefix without downloading entire competing branches.
+    // Probe responses are hints only. Every adopted block goes through try_apply.
+    Probe { low: u64, high: u64 },
+    Apply { previous: Hash32 },
 }
 
 fn request_chain_sync(swarm: &mut Swarm<Behaviour>, pending: &mut Pending, peer: PeerId) {
@@ -2512,11 +2552,15 @@ fn request_chain_sync_batch(
     pending: &mut Pending,
     peer: PeerId,
     from_height: u64,
-    target_height: u64,
+    target: SyncTarget,
+    phase: SyncPhase,
 ) {
-    let count = (target_height - from_height + 1).min(LEDGER_SYNC_REQUEST_BATCH) as u32;
+    let count = match phase {
+        SyncPhase::Probe { .. } => 1,
+        SyncPhase::Apply { .. } => (target.height - from_height + 1).min(LEDGER_SYNC_REQUEST_BATCH) as u32,
+    };
     let id = swarm.behaviour_mut().ledger_sync.send_request(&peer, ChainSyncRequest::GetBlocks { from_height, count });
-    pending.chain_sync_blocks.insert(id, ChainSyncBatch { peer, from_height, count, target_height });
+    pending.chain_sync_blocks.insert(id, ChainSyncBatch { peer, from_height, count, target, phase });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2531,19 +2575,26 @@ fn handle_chain_sync_response(
     response: ChainSyncResponse,
 ) {
     if let Some(peer) = pending.chain_sync_tip.remove(&request_id) {
-        let ChainSyncResponse::Tip { height, cumulative_work, .. } = response else {
+        let ChainSyncResponse::Tip { height, hash, cumulative_work } = response else {
             let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer gave a malformed tip response".into() });
             return;
         };
         let local_height = chain_store.tip_height();
+        let target = SyncTarget { height, hash: Hash32(hash) };
+        let common = local_height.min(height.saturating_sub(1));
         if !cumulative_work.is_finite() || cumulative_work < 0.0 {
             let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer gave invalid chain work".into() });
-        } else if cumulative_work <= chain_store.tip_cumulative_work() {
+        } else if (height == local_height && target.hash == chain_store.tip_hash())
+            || (height == 0 && target.hash == Block::genesis().hash())
+            || (height < local_height && chain_store.canonical_block_at(height).is_some_and(|b| b.hash() == target.hash))
+        {
             let _ = events.send(P2pEvent::ChainSyncCompleted { peer, height: local_height });
-        } else if height <= local_height {
-            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "a heavier fork cannot be synced as an extension".into() });
+        } else if height == 0 || cumulative_work <= chain_store.tip_cumulative_work() {
+            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "У узлов разные ветки реестра. Полученная ветка не перевесила локальную.".into() });
+        } else if common > 0 {
+            request_chain_sync_batch(swarm, pending, peer, common, target, SyncPhase::Probe { low: 0, high: common });
         } else {
-            request_chain_sync_batch(swarm, pending, peer, local_height + 1, height);
+            request_chain_sync_batch(swarm, pending, peer, 1, target, SyncPhase::Apply { previous: Block::genesis().hash() });
         }
         return;
     }
@@ -2560,12 +2611,48 @@ fn handle_chain_sync_response(
         let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer returned an incomplete or unordered block range".into() });
         return;
     }
+    let target = batch.target;
+    let mut previous = match batch.phase {
+        SyncPhase::Probe { mut low, mut high } => {
+            if chain_store.canonical_block_at(batch.from_height).is_some_and(|b| b.hash() == blocks[0].hash()) {
+                low = batch.from_height;
+            } else {
+                high = batch.from_height - 1;
+            }
+            if low < high {
+                let mid = low + (high - low).div_ceil(2);
+                request_chain_sync_batch(swarm, pending, peer, mid, target, SyncPhase::Probe { low, high });
+            } else if low == 0 {
+                request_chain_sync_batch(swarm, pending, peer, 1, target, SyncPhase::Apply { previous: Block::genesis().hash() });
+            } else if let Some(parent) = chain_store.canonical_block_at(low) {
+                request_chain_sync_batch(swarm, pending, peer, low + 1, target, SyncPhase::Apply { previous: parent.hash() });
+            } else {
+                let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "common block unavailable".into() });
+            }
+            return;
+        }
+        SyncPhase::Apply { previous } => previous,
+    };
+    for block in &blocks {
+        if block.header.prev_hash != previous {
+            let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "inconsistent block ancestry".into() });
+            return;
+        }
+        previous = block.hash();
+    }
+    let last_height = batch.from_height + (u64::from(batch.count) - 1);
+    if last_height == target.height && previous != target.hash {
+        let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "peer changed the advertised tip".into() });
+        return;
+    }
     let tip_before = chain_store.tip_hash();
     let result = blocks.into_iter().try_for_each(|block| {
         let transaction_ids: Vec<_> = block.transactions.iter().map(|tx| tx.id()).collect();
-        chain_store.try_apply(block, now_unix())?;
-        for id in transaction_ids {
-            mempool.remove(&id);
+        let outcome = chain_store.try_apply(block, now_unix())?;
+        if matches!(outcome, ApplyOutcome::ExtendedTip | ApplyOutcome::ReorgedTo { .. }) {
+            for id in transaction_ids {
+                mempool.remove(&id);
+            }
         }
         Ok::<(), spiritchat_ledger_core::LedgerError>(())
     });
@@ -2578,10 +2665,9 @@ fn handle_chain_sync_response(
         let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: error.to_string() });
         return;
     }
-    let last_height = batch.from_height + (u64::from(batch.count) - 1);
-    if last_height < batch.target_height {
-        request_chain_sync_batch(swarm, pending, peer, last_height + 1, batch.target_height);
-    } else if height >= batch.target_height {
+    if last_height < target.height {
+        request_chain_sync_batch(swarm, pending, peer, last_height + 1, target, SyncPhase::Apply { previous });
+    } else if chain_store.canonical_block_at(target.height).is_some_and(|b| b.hash() == target.hash) {
         let _ = events.send(P2pEvent::ChainSyncCompleted { peer, height });
     } else {
         let _ = events.send(P2pEvent::ChainSyncFailed { peer, reason: "verified blocks did not reach the advertised tip".into() });

@@ -85,26 +85,8 @@ async fn first_encrypted_message_over_a_reserved_circuit() {
     };
     let alice_id = IdentityKeyPair::generate(&mut OsRng);
     let bob_id = IdentityKeyPair::generate(&mut OsRng);
-    let bob_agreement = AgreementKeyPair::generate(&mut OsRng);
-    let mut prekeys = PrekeyStore::generate(&bob_id, &mut OsRng, 2);
-    let card_id = b"spiritchat-contact-card-v1".to_vec();
     let mut bob = phone(&bob_id, bob_dir.path());
-    let values = (0..2)
-        .map(|_| {
-            prekeys
-                .live_contact_bundle(
-                    bob_id.public_key(),
-                    bob_agreement.sign_with(&bob_id),
-                    &mut OsRng,
-                )
-                .to_bytes()
-        })
-        .collect();
-    bob.command(Command::SetSingleUseBlobs {
-        id: card_id.clone(),
-        values,
-    })
-    .unwrap();
+    let keys = cards(&bob, &bob_id);
     bob.command(dial_relay()).unwrap();
     wait_for(&mut bob, "reservation", |event| match event {
         P2pEvent::ListeningOn(a) if a.iter().any(|p| p == Protocol::P2pCircuit) => Some(()),
@@ -134,6 +116,41 @@ async fn first_encrypted_message_over_a_reserved_circuit() {
         matches!(e, P2pEvent::PeerConnected(p) if p == bob_peer).then_some(())
     })
     .await;
+    exchange(alice, bob, alice_id, bob_id, keys).await;
+}
+
+fn cards(bob: &P2pNode, bob_id: &IdentityKeyPair) -> (AgreementKeyPair, PrekeyStore) {
+    let bob_agreement = AgreementKeyPair::generate(&mut OsRng);
+    let mut prekeys = PrekeyStore::generate(bob_id, &mut OsRng, 2);
+    let card_id = b"spiritchat-contact-card-v1".to_vec();
+    let values = (0..2)
+        .map(|_| {
+            prekeys
+                .live_contact_bundle(
+                    bob_id.public_key(),
+                    bob_agreement.sign_with(bob_id),
+                    &mut OsRng,
+                )
+                .to_bytes()
+        })
+        .collect();
+    bob.command(Command::SetSingleUseBlobs {
+        id: card_id.clone(),
+        values,
+    })
+    .unwrap();
+    (bob_agreement, prekeys)
+}
+
+async fn exchange(
+    mut alice: P2pNode,
+    mut bob: P2pNode,
+    alice_id: IdentityKeyPair,
+    bob_id: IdentityKeyPair,
+    (bob_agreement, prekeys): (AgreementKeyPair, PrekeyStore),
+) {
+    let bob_peer = bob.local_peer_id();
+    let card_id = b"spiritchat-contact-card-v1".to_vec();
     alice
         .command(Command::FetchBlob {
             peer: bob_peer,
@@ -230,4 +247,250 @@ async fn first_encrypted_message_over_a_reserved_circuit() {
         matches!(e, P2pEvent::EnvelopeDelivered {to} if to == bob_peer).then_some(())
     })
     .await;
+    let (header, encrypted) = receiver.encrypt(b"reply", b"").unwrap();
+    bob.command(Command::SendEnvelope {
+        to: alice.local_peer_id(),
+        bytes: envelope::encode(&header, &encrypted),
+    })
+    .unwrap();
+    let reply = wait_for(&mut alice, "reply", |e| match e {
+        P2pEvent::EnvelopeReceived { from, bytes } if from == bob_peer => Some(bytes),
+        _ => None,
+    })
+    .await;
+    let (header, ciphertext) = envelope::decode(&reply).unwrap();
+    assert_eq!(sender.decrypt(&header, ciphertext, b"").unwrap(), b"reply");
+}
+
+// This router only runs standard libp2p protocols. It never learns a
+// SpiritChat claim, never mines and cannot serve a contact card or chat.
+#[derive(libp2p::swarm::NetworkBehaviour)]
+struct Router {
+    identify: identify::Behaviour,
+    kad: kad::Behaviour<kad::store::MemoryStore>,
+    hop: libp2p::relay::Behaviour,
+}
+
+async fn public_router() -> (PeerId, Multiaddr, JoinHandle<()>) {
+    let mut router = libp2p::SwarmBuilder::with_new_identity()
+        .with_tokio()
+        .with_tcp(
+            tcp::Config::default(),
+            noise::Config::new,
+            yamux::Config::default,
+        )
+        .unwrap()
+        .with_behaviour(|key| {
+            let id = key.public().to_peer_id();
+            let mut kad = kad::Behaviour::new(id, kad::store::MemoryStore::new(id));
+            kad.set_mode(Some(kad::Mode::Server));
+            Router {
+                identify: identify::Behaviour::new(identify::Config::new(
+                    "/test/1".into(),
+                    key.public(),
+                )),
+                kad,
+                hop: libp2p::relay::Behaviour::new(id, Default::default()),
+            }
+        })
+        .unwrap()
+        .with_swarm_config(|config| config.with_idle_connection_timeout(Duration::from_secs(90)))
+        .build();
+    let id = *router.local_peer_id();
+    router
+        .listen_on("/ip4/0.0.0.0/tcp/0".parse().unwrap())
+        .unwrap();
+    let address = loop {
+        if let SwarmEvent::NewListenAddr { address, .. } = router.select_next_some().await {
+            if is_publishable(&address) {
+                router.add_external_address(address.clone());
+                break address;
+            }
+        }
+    };
+    (
+        id,
+        address,
+        tokio::spawn(async move {
+            loop {
+                router.select_next_some().await;
+            }
+        }),
+    )
+}
+
+fn initial_claim(owner: &IdentityKeyPair, name: &str, path: &Path) {
+    let mut chain = ChainStore::open(&path.join("ledger.redb")).unwrap();
+    let previous = chain.tip_hash();
+    let transactions = vec![Transaction::new_claim(owner, name, 1, previous, [1; 8]).unwrap()];
+    let difficulty = chain.expected_difficulty().unwrap();
+    let target = expand_target(difficulty);
+    let mut header = BlockHeader {
+        version: 1,
+        height: 1,
+        prev_hash: previous,
+        timestamp: now_unix(),
+        tx_commitment: Block::compute_tx_commitment(&transactions),
+        difficulty_target: difficulty,
+        nonce: 0,
+        miner_public_key: [0; 32],
+    };
+    while !header.hash().meets_target(&target) {
+        header.nonce += 1;
+    }
+    chain
+        .try_apply(
+            Block {
+                header,
+                transactions,
+            },
+            now_unix(),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn public_provider_reaches_an_isolated_phone_by_name() {
+    let (router, addr, task) = public_router().await;
+    let dial = || Command::Dial {
+        peer: router,
+        known_addresses: vec![addr.clone()],
+    };
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let bob_id = IdentityKeyPair::generate(&mut OsRng);
+    initial_claim(&bob_id, "username", bob_dir.path());
+    let mut bob = phone(&bob_id, bob_dir.path());
+    let bob_peer = bob.local_peer_id();
+    bob.command(dial()).unwrap();
+    wait_for(&mut bob, "ordinary HOP peer", |e| {
+        matches!(e,P2pEvent::PeerIdentified {peer,supports_chain_sync:false} if peer==router)
+            .then_some(())
+    })
+    .await;
+    bob.command(Command::ConfigureInternet {
+        enabled: true,
+        username: Some("username".into()),
+    })
+    .unwrap();
+    wait_for(&mut bob, "public reservation", |e| match e {
+        P2pEvent::ListeningOn(a) if a.iter().any(|p| p == Protocol::P2pCircuit) => Some(a),
+        _ => None,
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let mut alice = phone(&IdentityKeyPair::generate(&mut OsRng), alice_dir.path());
+    alice.command(dial()).unwrap();
+    wait_for(&mut alice, "discovery router", |e| {
+        matches!(e,P2pEvent::PeerIdentified {peer,..} if peer==router).then_some(())
+    })
+    .await;
+    alice
+        .command(Command::ConfigureInternet {
+            enabled: true,
+            username: None,
+        })
+        .unwrap();
+    alice
+        .command(Command::FindInternetUsername {
+            username: "Username".into(),
+        })
+        .unwrap();
+    wait_for(&mut alice, "verified username sync over a circuit", |e| {
+        matches!(e,P2pEvent::ChainSyncCompleted{peer,height:1} if peer==bob_peer).then_some(())
+    })
+    .await;
+    alice
+        .command(Command::QueryUsernameOwner {
+            username: "username".into(),
+        })
+        .unwrap();
+    let owner = wait_for(&mut alice, "ledger owner", |e| match e {
+        P2pEvent::UsernameOwnerResolved {
+            owner_public_key, ..
+        } => Some(owner_public_key),
+        _ => None,
+    })
+    .await;
+    assert_eq!(owner, bob_id.public_key().to_bytes());
+    bob.command(Command::ConfigureInternet {
+        enabled: false,
+        username: None,
+    })
+    .unwrap();
+    wait_for(&mut bob, "withdraw route", |e| match e {
+        P2pEvent::ListenAddressExpired(a) if a.iter().any(|p| p == Protocol::P2pCircuit) => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    task.abort();
+}
+
+#[tokio::test]
+async fn public_provider_key_only_contact_and_reply() {
+    internet_qr(false).await
+}
+
+#[tokio::test]
+async fn public_provider_qr_route_without_directory_and_reply() {
+    internet_qr(true).await
+}
+
+async fn internet_qr(with_hint: bool) {
+    let (router, addr, task) = public_router().await;
+    let dial = || Command::Dial {
+        peer: router,
+        known_addresses: vec![addr.clone()],
+    };
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let alice_id = IdentityKeyPair::generate(&mut OsRng);
+    let bob_id = IdentityKeyPair::generate(&mut OsRng);
+    let mut bob = phone(&bob_id, bob_dir.path());
+    let keys = cards(&bob, &bob_id);
+    bob.command(Command::ConfigureInternet {
+        enabled: true,
+        username: None,
+    })
+    .unwrap();
+    bob.command(dial()).unwrap();
+    let path = wait_for(&mut bob, "standard HOP reservation", |e| match e {
+        P2pEvent::ListeningOn(a) if a.iter().any(|p| p == Protocol::P2pCircuit) => Some(a),
+        _ => None,
+    })
+    .await;
+    let mut alice = phone(&alice_id, alice_dir.path());
+    let peer = identity::peer_id_from_public_key(&bob_id.public_key().to_bytes()).unwrap();
+    let known_addresses = if with_hint {
+        // No listeners, public discovery or DHT bootstrap on the scanner.
+        vec![path]
+    } else {
+        alice.command(dial()).unwrap();
+        wait_for(&mut alice, "discover router", |e| {
+            matches!(e,P2pEvent::PeerIdentified{peer,..} if peer==router).then_some(())
+        })
+        .await;
+        alice
+            .command(Command::ConfigureInternet {
+                enabled: true,
+                username: None,
+            })
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        vec![]
+    };
+    alice
+        .command(Command::Dial {
+            peer,
+            known_addresses,
+        })
+        .unwrap();
+    wait_for(&mut alice, "contact by key", |e| {
+        matches!(e, P2pEvent::PeerConnected(p) if p==peer).then_some(())
+    })
+    .await;
+    exchange(alice, bob, alice_id, bob_id, keys).await;
+    task.abort();
 }

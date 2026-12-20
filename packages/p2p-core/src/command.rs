@@ -6,6 +6,10 @@ use spiritchat_ledger_core::{Block, Transaction};
 /// background task driving it (see `node.rs`).
 #[derive(Debug)]
 pub enum Command {
+    /// Opt in per identity. Only confirmed names owned by this node may be advertised.
+    ConfigureInternet { enabled: bool, username: Option<String> },
+    /// Explicit user action. A provider is a connection hint, never a username owner.
+    FindInternetUsername { username: String },
     /// Connect to `peer`. If `known_addresses` is empty, dials via
     /// the peer's private DHT record, falling back to locally known addresses.
     Dial { peer: PeerId, known_addresses: Vec<Multiaddr> },

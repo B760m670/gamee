@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { contactIdentity, hasIdentity } from '../../../modules/spiritchat-crypto-core'
+import { allowsDirectDelivery, contactIdentity, hasIdentity, p2pDial } from '../../../modules/spiritchat-crypto-core'
 import { useChatStore, type PeerInfo } from '../../../store/chat'
 import { useContactsStore } from '../../../store/contacts'
 import { useConsentStore } from '../../../store/consent'
 import { useProfileStore } from '../../../store/profile'
-import { publicKeyFromPath } from '../../../utils/contactLink'
+import { publicKeyFromPath, relayAddress } from '../../../utils/contactLink'
 
 function readPeer(key: unknown): PeerInfo | null {
   const publicKey = publicKeyFromPath(key)
@@ -24,7 +24,10 @@ function readPeer(key: unknown): PeerInfo | null {
 // A link is an invitation, not permission to add a contact, send a message
 // or look up a remote avatar. The preview needs no network and no ledger.
 export default function ContactPreview() {
-  const { key } = useLocalSearchParams<{ key: string }>()
+  const { key, via } = useLocalSearchParams<{ key: string; via?: string }>()
+  const route = relayAddress(via)
+  const [direct, setDirect] = useState(false)
+  useFocusEffect(useCallback(() => { setDirect(allowsDirectDelivery()) }, []))
   const peer = useMemo(() => readPeer(key), [key])
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -49,7 +52,7 @@ export default function ContactPreview() {
 
   const ready = !!account && account === contactsAccount && account === chatAccount
   const conflict = [saved, chat].some(c => c && c.peerPublicKeyBase64 !== peer?.peerPublicKeyBase64)
-  const error = loadError || (!peer ? 'Проверьте ссылку или попросите новый QR-код.'
+  const error = loadError || (!peer || (via !== undefined && !route) ? 'Проверьте ссылку или попросите новый QR-код.'
     : peer.peerPublicKeyBase64 === ownKey ? 'Это ссылка на ваш аккаунт.'
     : blocked ? 'Этот пользователь заблокирован.'
     : conflict ? 'Ключ отличается от сохранённого. Проверьте контакт.'
@@ -62,6 +65,14 @@ export default function ContactPreview() {
 
   function open(save: boolean) {
     if (!peer || !ready || error || account !== useProfileStore.getState().fingerprint) return
+    if (route && direct && allowsDirectDelivery()) {
+      // Only after a tap, and always authenticate the destination from the key.
+      try { p2pDial(peer.peerId, [route + '/p2p/' + peer.peerId]) }
+      catch {
+        Alert.alert('Маршрут недоступен', 'Попросите собеседника показать свежий QR-код.')
+        return
+      }
+    }
     if (save && !saved) {
       useContactsStore.getState().addContact({ ...peer, peerUsername: chat?.peerUsername ?? null })
     }
@@ -90,11 +101,16 @@ export default function ContactPreview() {
           <>
             <Text selectable style={s.fingerprint}>{peer.peerFingerprint}</Text>
             <Text style={s.text}>Сверьте эти цифры с собеседником по другому каналу или при встрече.</Text>
-            <Text style={s.detail}>Для первого сообщения вы оба должны быть в сети. Разрешение на прямую доставку находится в настройках конфиденциальности.</Text>
-            <Pressable style={s.button} onPress={() => open(!saved)}>
-              <Text style={s.primary}>{saved ? 'Открыть чат' : 'Добавить и открыть чат'}</Text>
+            <Text style={s.detail}>{route
+              ? 'Подключение через ретранслятор из QR-кода начнётся при открытии чата с разрешённой прямой доставкой. Узел увидит ваш IP и факт связи.'
+              : 'Ключ прочитан. Связь с устройством ещё не проверена. Для разных сетей попросите QR-код с адресом ретранслятора.'}</Text>
+            {!direct && <Pressable hitSlop={8} style={route ? s.button : undefined} onPress={() => router.push('/settings/privacy')}>
+              <Text style={route ? s.primary : s.action}>Настроить прямую доставку</Text>
+            </Pressable>}
+            <Pressable style={route && !direct ? undefined : s.button} onPress={() => open(!saved)}>
+              <Text style={route && !direct ? s.action : s.primary}>{saved ? 'Открыть чат' : 'Добавить и открыть чат'}{route && !direct ? ' без подключения' : ''}</Text>
             </Pressable>
-            {!saved && <Pressable hitSlop={10} onPress={() => open(false)}>
+            {!saved && (!route || direct) && <Pressable hitSlop={10} onPress={() => open(false)}>
               <Text style={s.action}>Открыть без добавления</Text>
             </Pressable>}
           </>

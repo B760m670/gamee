@@ -239,6 +239,24 @@ public class SpiritchatCryptoCoreModule: Module {
       try requireP2pSession().currentListenAddresses()
     }
 
+    Function("p2pInternetEnabled") { () throws -> Bool in
+      let session = try requireP2pSession()
+      return UserDefaults.standard.bool(forKey: "spiritchat.internet.\(session.peerId)")
+    }
+
+    Function("p2pConfigureInternet") { (peerId: String, enabled: Bool, username: String) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      try session.node.configureInternet(enabled: enabled, username: username.isEmpty ? nil : username)
+      UserDefaults.standard.set(enabled, forKey: "spiritchat.internet.\(peerId)")
+    }
+
+    Function("p2pFindInternetUsername") { (peerId: String, username: String) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      try session.node.findInternetUsername(username: username)
+    }
+
     // See DeliveryPolicy.swift. Deliberately not gated on a live session:
     // it is a stored preference about how this device is willing to
     // deliver, readable and settable whether or not P2P is currently up.

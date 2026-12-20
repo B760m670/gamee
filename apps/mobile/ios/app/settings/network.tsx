@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
+import { Alert, Switch, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from 'expo-glass-effect'
 import { useRouter } from 'expo-router'
@@ -7,14 +7,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   p2pIsReady,
   p2pDial,
+  configureInternet,
   p2pLocalPeerId,
   p2pLastStartupErrorDescription,
   p2pListenAddresses,
   queryLedgerChainTip,
   requestLedgerChainSync,
 } from '../../modules/spiritchat-crypto-core'
-import { useAccountNetwork } from '../../store/network'
+import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { useProfileStore } from '../../store/profile'
+import { invitationRoute } from '../../utils/contactLink'
 
 /**
  * What the network layer is actually doing — the screen that makes a
@@ -66,8 +68,8 @@ const REACHABILITY_COPY: Record<Reachability['kind'], { label: string; detail: s
     tone: 'good',
   },
   'local-only': {
-    label: 'Только локальная сеть',
-    detail: 'Есть только адреса за NAT. Собеседник в этой же сети дозвонится, далёкий — нет.',
+    label: 'Внешний маршрут не подтверждён',
+    detail: 'Телефон может подключаться к другим узлам. Для входящих соединений через LTE может понадобиться ретранслятор.',
     tone: 'warn',
   },
   none: {
@@ -90,6 +92,23 @@ export default function NetworkScreen() {
   const [dialMessage, setDialMessage] = useState<string | null>(null)
   const [requestedPeer, setRequestedPeer] = useState<string | null>(null)
   const account = useProfileStore(s => s.fingerprint)
+  const peerId = useProfileStore(s => s.peerId)
+  const username = useProfileStore(s => s.username)
+  const { internetEnabled, reservationError } = network
+  function setDiscovery(enabled: boolean) {
+    try {
+      configureInternet(peerId, enabled, username)
+      useNetworkStore.getState().setInternet(account, enabled)
+    } catch {
+      Alert.alert('Узел пока недоступен', 'Дождитесь запуска узла и попробуйте ещё раз.')
+    }
+  }
+  function toggleDiscovery(enabled: boolean) {
+    if (!enabled) return setDiscovery(false)
+    Alert.alert('Обнаружение через интернет',
+      'Публичные узлы IPFS могут связать ваш Peer ID с маршрутом и узнать имя, проверяя догадки. Ретранслятор видит сетевые адреса и факт связи. Содержимое сообщений остаётся зашифрованным. Записи могут сохраняться после отключения.',
+      [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => setDiscovery(true) }])
+  }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const syncPeer = ledgerPeers.find(peerId => connectedPeers.includes(peerId))
@@ -169,6 +188,28 @@ export default function NetworkScreen() {
             <Text style={s.rowValue}>{copy.label}</Text>
           </View>
           <Text style={s.hint}>{copy.detail}</Text>
+        </Section>
+
+        <Section title="Разные сети и LTE">
+          <View style={s.row}>
+            <Text style={[s.rowValue, { flex: 1 }]}>Обнаружение через интернет</Text>
+            <Switch value={internetEnabled} onValueChange={toggleDiscovery} disabled={!peerId} accessibilityLabel="Обнаружение через интернет" />
+          </View>
+          <Text style={s.hint}>
+            {internetEnabled
+              ? invitationRoute(snapshot.listenAddresses, peerId)
+                ? 'Маршрут получен. Покажите свежий QR-код собеседнику. Оставьте SpiritChat открытым на обоих устройствах.'
+                : reachability.kind === 'relayed'
+                  ? 'Адрес этого ретранслятора не подходит для интернет-QR. В коде будет только ключ аккаунта.'
+                  : 'Ищем доступный ретранслятор. Пока маршрут не получен, связь через разные сети может не работать.'
+              : 'Для поиска по имени через разные сети включите обнаружение на обоих устройствах. Настройка сохраняется отдельно для каждого аккаунта.'}
+          </Text>
+          {internetEnabled && reservationError && reachability.kind !== 'relayed' ? (
+            <Text style={s.hint}>Узел не предоставил маршрут. Попробуем другой автоматически.</Text>
+          ) : null}
+          <Pressable onPress={() => router.push('/settings/privacy')} accessibilityRole="button">
+            <Text style={s.connectLabel}>Настройки прямой доставки</Text>
+          </Pressable>
         </Section>
 
         <Section title="Узел">

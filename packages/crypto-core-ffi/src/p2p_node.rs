@@ -140,6 +140,14 @@ impl FfiP2pNode {
         self.send(Command::Dial { peer, known_addresses })
     }
 
+    pub fn configure_internet(&self, enabled: bool, username: Option<String>) -> FfiResult<()> {
+        self.send(Command::ConfigureInternet { enabled, username })
+    }
+
+    pub fn find_internet_username(&self, username: String) -> FfiResult<()> {
+        self.send(Command::FindInternetUsername { username })
+    }
+
     /// Looks up `peer_id`'s currently-advertised addresses in the public
     /// DHT. Answered by a `PeerAddressesResolved`/`PeerAddressResolutionFailed`
     /// event from `next_event`.
