@@ -1,319 +1,175 @@
 package expo.modules.spiritchatcryptocore
 
-import expo.modules.kotlin.exception.CodedException
+import android.Manifest.permission.RECORD_AUDIO
+import android.content.pm.PackageManager
+import android.net.Uri
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import uniffi.spiritchat_crypto_core_ffi.FfiRecoveryPhrase
+import java.io.File
+import uniffi.spiritchat_crypto_core_ffi.*
 
-/**
- * Raised by everything this module does not do yet.
- *
- * The whole surface is declared from the start, rather than added a
- * function at a time, because `requireNativeModule` hands JavaScript one
- * object: a name missing from it fails as `undefined is not a function`,
- * somewhere in a screen, with nothing saying whether it is a typo, a
- * build problem or simply unported. Declared and throwing, it says which
- * — by name, at the call, in a sentence a person can act on.
- *
- * Every one of these is a promise to be deleted.
- */
-internal class NotPortedYetException(what: String, wave: String) : CodedException(
-  "`$what` is not on Android yet — it lands with $wave. " +
-    "This is a gap in the port, not a failure; iOS has it."
-)
-
-/**
- * The Android half of the native module behind `index.ts`.
- *
- * Its job is exactly its iOS counterpart's: expose the shared Rust core
- * and the orchestration around it to the React Native app above, which is
- * the same application code on both platforms. Where this file and
- * `SpiritchatCryptoCoreModule.swift` disagree, one of the two is wrong.
- *
- * Function names, argument order and return shapes are fixed by the
- * `requireNativeModule` block in `index.ts` and are not ours to improve
- * here — a nicer name on this side is just a name JavaScript will not
- * find.
- */
 class SpiritchatCryptoCoreModule : Module() {
+  private val context get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
+  private val secrets by lazy { SecretStore(context) }
+  private val sessions by lazy { AndroidSessions(context, secrets) { name, data -> sendEvent(name, data) } }
+  private val voice by lazy { VoiceNotes(context) }
+  private val active get() = checkNotNull(sessions.active()) { sessions.error() ?: "Узел не запущен" }
+  private val node get() = active.node
+  private val chat get() = active.chat
 
-  /** How every module in this SDK reaches a Context, including the
-   *  exception it raises when there is none. */
-  private val context
-    get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
+  private fun hasMic() = context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-  private val identityStore by lazy { SecretStore(context) }
+  private fun readFile(value: String): ByteArray {
+    val uri = Uri.parse(value)
+    require(uri.scheme == "file" || uri.scheme == "content")
+    val stream = requireNotNull(context.contentResolver.openInputStream(uri))
+    return stream.use { it.readBytes() }
+  }
+
+  private fun blob(id: String): File {
+    require(id.unhex().size == 32)
+    return File(active.blobs, id.lowercase())
+  }
 
   override fun definition() = ModuleDefinition {
     Name("SpiritchatCryptoCore")
-
-    // Both event names the JS side subscribes to. Declared together
-    // because `addListener` is typed over this pair; emitting is wave 3
-    // and wave 4 work.
     Events("onP2pEvent", "onChatEvent")
-
     OnCreate {
-      IdentitySession.attach(identityStore)
+      IdentitySession.attach(secrets)
+      sessions.start()
+      sessions.foreground(appContext.currentActivity?.hasWindowFocus() == true)
+    }
+    OnActivityEntersForeground { sessions.foreground(true) }
+    OnActivityEntersBackground {
+      voice.stop(true)
+      sessions.foreground(false)
+    }
+    OnDestroy {
+      voice.stop(true)
+      sessions.close()
     }
 
-    // ---- Identity and accounts -------------------------------------
-    // Ported. This is what onboarding needs, and until it works the app
-    // cannot get past its first screen to show anything else.
-
-    Function("hasIdentity") {
-      IdentitySession.hasStoredIdentity()
-    }
-
-    Function("generateRecoveryPhrase") {
-      FfiRecoveryPhrase.generate().words()
-    }
-
-    /**
-     * Takes the twelve words — freshly generated or typed back in — and
-     * returns the resulting fingerprint. One function for both paths
-     * because past this point they are the same operation.
-     */
-    Function("setIdentityFromWords") { words: String ->
-      val phrase = FfiRecoveryPhrase.fromWords(words)
-      IdentitySession.begin(phrase).identity.fingerprint()
-    }
-
-    Function("recoveryPhraseWords") {
-      IdentitySession.storedRecoveryPhraseWords()
-    }
-
-    Function("fingerprint") {
-      IdentitySession.require().identity.fingerprint()
-    }
-
-    Function("publicKeyBase64") {
-      android.util.Base64.encodeToString(
-        IdentitySession.require().identity.publicKeyBytes(),
-        android.util.Base64.NO_WRAP,
-      )
-    }
-
+    Function("hasIdentity") { IdentitySession.hasStoredIdentity() }
+    Function("generateRecoveryPhrase") { FfiRecoveryPhrase.generate().words() }
+    Function("setIdentityFromWords") { words: String -> sessions.begin(words) }
+    Function("recoveryPhraseWords") { IdentitySession.storedRecoveryPhraseWords() }
+    Function("fingerprint") { IdentitySession.require().identity.fingerprint() }
+    Function("publicKeyBase64") { IdentitySession.require().identity.publicKeyBytes().b64() }
+    Function("contactIdentity") { key: String -> contactIdentity(key.contactKey()) }
     Function("accountSlots") {
       IdentitySession.occupiedSlots().mapNotNull { slot ->
-        IdentitySession.peekFingerprint(slot)?.let {
-          mapOf("slot" to slot, "fingerprint" to it)
-        }
+        IdentitySession.peekFingerprint(slot)?.let { mapOf("slot" to slot, "fingerprint" to it) }
+      }
+    }
+    Function("activeAccountSlot") { IdentitySession.activeSlot }
+    Function("switchAccount") { slot: Int -> sessions.switch(slot) }
+    Function("signOut") { sessions.remove(IdentitySession.activeSlot) }
+    Function("removeAccount") { slot: Int -> sessions.remove(slot) }
+
+    Function("p2pLocalPeerId") { active.peer }
+    Function("p2pIsReady") { sessions.active() != null }
+    Function("p2pLastStartupErrorDescription") { sessions.error() }
+    Function("p2pListenAddresses") { active.addresses.toList() }
+    Function("p2pInternetEnabled") { active.internet }
+    Function("p2pConfigureInternet") { peer: String, enabled: Boolean, name: String ->
+      val session = active
+      require(session.peer == peer)
+      session.configure(enabled, name)
+    }
+    Function("p2pFindInternetUsername") { peer: String, name: String ->
+      val session = active
+      require(session.peer == peer && session.internet)
+      session.node.findInternetUsername(name)
+    }
+    Function("p2pDial") { peer: String, addresses: List<String> -> node.dial(peer, addresses) }
+    Function("p2pResolvePeerAddresses") { peer: String -> node.resolvePeerAddresses(peer) }
+    Function("p2pAnnounceAddresses") { addresses: List<String> -> node.announceAddresses(addresses) }
+    Function("p2pSendEnvelope") { peer: String, data: ByteArray -> node.sendEnvelope(peer, data) }
+    Function("p2pReserveRelaySlot") { address: String -> node.reserveRelaySlot(address) }
+    Function("p2pAnnounceUsername") { name: String ->
+      val session = active
+      val signature = session.identity.sign(name.trim().lowercase().toByteArray())
+      session.node.announceUsername(name, session.identity.publicKeyBytes() + signature)
+    }
+    Function("p2pResolveUsername") { name: String -> node.resolveUsername(name) }
+    Function("p2pFetchBlob") { peer: String, id: String -> node.fetchBlob(peer, id.unhex()) }
+    Function("p2pSetLocalBlobRaw") { id: String, data: ByteArray -> node.setLocalBlob(id.unhex(), data) }
+    Function("p2pAnnounceAvatarPointer") { id: ByteArray -> node.announceAvatarPointer(id) }
+    Function("p2pResolveAvatarPointer") { peer: String -> node.resolveAvatarPointer(peer) }
+    Function("p2pRequestChainSync") { peer: String -> node.requestChainSync(peer) }
+    Function("p2pQueryChainTip") { node.queryChainTip() }
+    Function("p2pQueryUsernameOwner") { name: String -> node.queryUsernameOwner(name) }
+    Function("p2pSubmitUsernameClaim") { tx: ByteArray -> node.submitUsernameClaim(tx) }
+    Function("p2pSubmitMinedBlock") { block: ByteArray -> node.submitMinedBlock(block) }
+    Function("ledgerBuildUsernameClaim") { name: String, height: Double, hash: ByteArray, nonce: ByteArray ->
+      ledgerBuildUsernameClaim(active.identity, name, height.toULong(), hash, nonce)
+    }
+    Function("p2pStartMining") { key: String -> node.startMining(key.contactKey()) }
+    Function("p2pStopMining") { node.stopMining() }
+    Function("allowsDirectDelivery") { sessions.direct }
+    Function("setAllowsDirectDelivery") { enabled: Boolean -> sessions.direct = enabled }
+    Function("mixRelayParticipationEnabled") { sessions.mix }
+    Function("setMixRelayParticipationEnabled") { enabled: Boolean -> sessions.mix = enabled }
+    Function("mixDummyTrafficBytesPerHourEstimate") { p2pEstimatedMixDummyTrafficBytesPerHour().toDouble() }
+
+    Function("blobSaveFromFile") { uri: String ->
+      val bytes = readFile(uri)
+      val id = blobContentId(bytes)
+      blob(id.hex()).writeBytes(bytes)
+      node.setLocalBlob(id, bytes)
+      id.hex()
+    }
+    Function("blobLocalPath") { id: String -> blob(id).takeIf { it.isFile }?.localUri() }
+    Function("blobClear") { id: String ->
+      node.clearLocalBlob(id.unhex())
+      blob(id).delete()
+      Unit
+    }
+    Function("blobReserve") { id: String ->
+      val file = blob(id)
+      if (!file.isFile) false else {
+        node.setLocalBlob(id.unhex(), file.readBytes())
+        true
       }
     }
 
-    Function("activeAccountSlot") {
-      IdentitySession.activeSlot
+    Function("chatSendMessage") { peer: String, key: String, text: String ->
+      chat.send(peer, key.contactKey(), text.toByteArray())
     }
-
-    Function("switchAccount") { slot: Int ->
-      IdentitySession.switchTo(slot)
-      Unit
-      // Nodes and controllers follow the active account; wiring that
-      // follow-through is wave 3, where there is a node to follow.
+    Function("chatSendMedia") { peer: String, key: String, uri: String, mime: String, name: String?, ms: Int? ->
+      val engine = chat
+      engine.send(peer, key.contactKey(), engine.media.frame(readFile(uri), mime, name, ms))
     }
-
-    Function("signOut") {
-      IdentitySession.removeSlot(IdentitySession.activeSlot)
-      IdentitySession.occupiedSlots().firstOrNull()?.let { IdentitySession.switchTo(it) }
-      Unit
+    Function("chatCreateGroup") { name: String, members: List<String> -> chat.createGroup(name, members) }
+    Function("chatSendGroupMessage") { id: String, text: String -> chat.sendGroup(id, text.toByteArray()) }
+    Function("chatSendGroupMedia") { id: String, uri: String, mime: String, name: String?, ms: Int? ->
+      val engine = chat
+      engine.sendGroup(id, engine.media.frame(readFile(uri), mime, name, ms))
     }
-
-    Function("removeAccount") { slot: Int ->
-      val wasActive = slot == IdentitySession.activeSlot
-      IdentitySession.removeSlot(slot)
-      if (wasActive) {
-        IdentitySession.occupiedSlots().firstOrNull()?.let { IdentitySession.switchTo(it) }
-      }
-      Unit
-    }
-
-    // ---- The P2P node ----------------------------------------------
-    // Wave 3. Thin over the Rust node, which already does the work; what
-    // is missing is the session that owns one per account and the pump
-    // that turns its events into `onP2pEvent`.
-
-    Function("p2pLocalPeerId") { notPortedYet("p2pLocalPeerId", "the P2P wave") }
-    Function("p2pIsReady") {
-      // Answered rather than thrown: this is the question the UI asks to
-      // decide whether to show a connected state, and a throw here would
-      // surface as an error banner rather than an honest "not connected".
-      false
-    }
-    Function("p2pLastStartupErrorDescription") {
-      "The peer-to-peer node is not part of the Android build yet."
-    }
-    Function("p2pListenAddresses") { emptyList<String>() }
-    Function("p2pDial") { _: String, _: List<String> ->
-      notPortedYet("p2pDial", "the P2P wave")
-    }
-    Function("p2pResolvePeerAddresses") { _: String ->
-      notPortedYet("p2pResolvePeerAddresses", "the P2P wave")
-    }
-    Function("p2pAnnounceAddresses") { _: List<String> ->
-      notPortedYet("p2pAnnounceAddresses", "the P2P wave")
-    }
-    Function("p2pSendEnvelope") { _: String, _: ByteArray ->
-      notPortedYet("p2pSendEnvelope", "the P2P wave")
-    }
-    Function("p2pReserveRelaySlot") { _: String ->
-      notPortedYet("p2pReserveRelaySlot", "the P2P wave")
-    }
-    Function("p2pAnnounceUsername") { _: String ->
-      notPortedYet("p2pAnnounceUsername", "the P2P wave")
-    }
-    Function("p2pResolveUsername") { _: String ->
-      notPortedYet("p2pResolveUsername", "the P2P wave")
-    }
-    Function("p2pFetchBlob") { _: String, _: String ->
-      notPortedYet("p2pFetchBlob", "the P2P wave")
-    }
-    Function("p2pSetLocalBlobRaw") { _: String, _: ByteArray ->
-      notPortedYet("p2pSetLocalBlobRaw", "the P2P wave")
-    }
-    Function("p2pAnnounceAvatarPointer") { _: ByteArray ->
-      notPortedYet("p2pAnnounceAvatarPointer", "the P2P wave")
-    }
-    Function("p2pResolveAvatarPointer") { _: String ->
-      notPortedYet("p2pResolveAvatarPointer", "the P2P wave")
-    }
-    Function("p2pRequestChainSync") { _: String ->
-      notPortedYet("p2pRequestChainSync", "the P2P wave")
-    }
-    Function("p2pQueryChainTip") {
-      notPortedYet("p2pQueryChainTip", "the P2P wave")
-    }
-    Function("p2pQueryUsernameOwner") { _: String ->
-      notPortedYet("p2pQueryUsernameOwner", "the P2P wave")
-    }
-    Function("p2pSubmitUsernameClaim") { _: ByteArray ->
-      notPortedYet("p2pSubmitUsernameClaim", "the P2P wave")
-    }
-    Function("p2pSubmitMinedBlock") { _: ByteArray ->
-      notPortedYet("p2pSubmitMinedBlock", "the P2P wave")
-    }
-    Function("ledgerBuildUsernameClaim") { _: String, _: Int, _: ByteArray, _: ByteArray ->
-      notPortedYet("ledgerBuildUsernameClaim", "the P2P wave")
-    }
-    Function("p2pStartMining") { _: String ->
-      notPortedYet("p2pStartMining", "the P2P wave")
-    }
-    Function("p2pStopMining") {
-      // Stopping what was never started is not an error anywhere else in
-      // this codebase, and throwing here would make teardown paths fail
-      // on their way out.
-    }
-
-    // ---- Delivery policy and the mix -------------------------------
-    // Wave 3. These read and write a preference each; they are answered
-    // honestly rather than thrown so the privacy screens can render and
-    // show their real state.
-
-    Function("allowsDirectDelivery") { deliveryPreferences().getBoolean(ALLOWS_DIRECT, false) }
-    Function("setAllowsDirectDelivery") { allowed: Boolean ->
-      deliveryPreferences().edit().putBoolean(ALLOWS_DIRECT, allowed).apply()
-    }
-    Function("mixRelayParticipationEnabled") {
-      deliveryPreferences().getBoolean(MIX_RELAY, false)
-    }
-    Function("setMixRelayParticipationEnabled") { enabled: Boolean ->
-      deliveryPreferences().edit().putBoolean(MIX_RELAY, enabled).apply()
-    }
-    Function("mixDummyTrafficBytesPerHourEstimate") { 0.0 }
-
-    // ---- Blobs ------------------------------------------------------
-    // Wave 2, with the rest of storage.
-
-    Function("blobSaveFromFile") { _: String ->
-      notPortedYet("blobSaveFromFile", "the storage wave")
-    }
-    // The type is spelled out because a lambda returning only `null`
-    // infers `Nothing?`, which cannot be reified any more than
-    // `Nothing` can. It is also what index.ts declares: `string | null`.
-    Function<String?, String>("blobLocalPath") { _ -> null }
-    Function("blobClear") { _: String -> }
-    Function("blobReserve") { _: String -> false }
-
-    // ---- Chat -------------------------------------------------------
-    // Wave 4, and the largest piece of the port: delivery policy, the
-    // outbox, groups and consent are 2,090 lines of ChatManager on iOS.
-
-    Function("chatSendMessage") { _: String, _: String, _: String ->
-      notPortedYet("chatSendMessage", "the chat wave")
-    }
-    Function("chatSendMedia") { _: String, _: String, _: String, _: String, _: String?, _: Int? ->
-      notPortedYet("chatSendMedia", "the chat wave")
-    }
-    Function("chatCreateGroup") { _: String, _: List<String> ->
-      notPortedYet("chatCreateGroup", "the chat wave")
-    }
-    Function("chatSendGroupMessage") { _: String, _: String ->
-      notPortedYet("chatSendGroupMessage", "the chat wave")
-    }
-    Function("chatSendGroupMedia") { _: String, _: String, _: String, _: String?, _: Int? ->
-      notPortedYet("chatSendGroupMedia", "the chat wave")
-    }
-    Function("chatAddGroupMember") { _: String, _: String ->
-      notPortedYet("chatAddGroupMember", "the chat wave")
-    }
-    Function("chatRemoveGroupMember") { _: String, _: String ->
-      notPortedYet("chatRemoveGroupMember", "the chat wave")
-    }
-    Function("chatSetConsent") { _: String, _: String ->
-      notPortedYet("chatSetConsent", "the chat wave")
-    }
-    Function("chatConsentFor") { _: String -> "none" }
-    Function("chatConsentList") { emptyList<Map<String, String>>() }
-
-    // ---- Recovery backup --------------------------------------------
-    // Wave 3: it is published to and read from the DHT.
-
-    Function("recoveryBackupPublish") { _: String ->
-      notPortedYet("recoveryBackupPublish", "the P2P wave")
+    Function("chatAddGroupMember") { id: String, peer: String -> chat.member(id, peer, true) }
+    Function("chatRemoveGroupMember") { id: String, peer: String -> chat.member(id, peer, false) }
+    Function("chatSetConsent") { peer: String, stance: String -> chat.setStance(peer, stance) }
+    Function("chatConsentFor") { peer: String -> chat.stance(peer) }
+    Function("chatConsentList") { chat.stances() }
+    Function("recoveryBackupPublish") { json: String ->
+      val session = active
+      val backup = recoveryBackupEncrypt(session.identity.secretBytes(), json.toByteArray())
+      session.node.announceRecoveryBackup(session.identity.publicKeyBytes(), backup)
     }
     Function("recoveryBackupRequest") {
-      notPortedYet("recoveryBackupRequest", "the P2P wave")
+      val session = active
+      session.node.resolveRecoveryBackup(session.identity.publicKeyBytes())
     }
-
-    // ---- Voice notes -------------------------------------------------
-    // Wave 5. Android records through MediaRecorder, which has nothing in
-    // common with AVAudioRecorder beyond the shape of this interface.
-
-    Function("hasMicrophonePermission") {
-      context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
+    Function("hasMicrophonePermission") { hasMic() }
+    AsyncFunction("requestMicrophonePermission") { promise: Promise ->
+      val manager = appContext.permissions
+      if (manager == null || hasMic()) promise.resolve(hasMic())
+      else manager.askForPermissions({ promise.resolve(hasMic()) }, RECORD_AUDIO)
     }
-    AsyncFunction("requestMicrophonePermission") {
-      notPortedYet("requestMicrophonePermission", "the platform wave")
-    }
-    Function("voiceRecordingStart") {
-      notPortedYet("voiceRecordingStart", "the platform wave")
-    }
-    Function<Map<String, Any>?>("voiceRecordingStop") { null }
-    Function("voiceRecordingCancel") { }
-  }
-
-  /**
-   * Raises [NotPortedYetException], and — the point of existing — is
-   * declared to return Unit while doing it.
-   *
-   * `Function` is `inline fun <reified R> Function(name, body: () -> R)`,
-   * and a lambda whose whole body is a `throw` has type `Nothing`, which
-   * cannot be a reified type argument: "Cannot use 'Nothing' as reified
-   * type parameter", twenty-seven times over. Going through a Unit
-   * function gives the inference something to land on.
-   */
-  private fun notPortedYet(what: String, wave: String) {
-    throw NotPortedYetException(what, wave)
-  }
-
-  private fun deliveryPreferences() = context.getSharedPreferences(
-    "com.spiritchat.cryptocore.delivery",
-    android.content.Context.MODE_PRIVATE,
-  )
-
-  private companion object {
-    const val ALLOWS_DIRECT = "allows-direct-delivery"
-    const val MIX_RELAY = "mix-relay-participation"
+    Function("voiceRecordingStart") { check(hasMic()); voice.start() }
+    Function("voiceRecordingStop") { voice.stop() }
+    Function("voiceRecordingCancel") { voice.stop(true); Unit }
   }
 }

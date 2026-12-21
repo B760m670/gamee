@@ -49,9 +49,9 @@ internal class SecretStore(context: Context) {
     // decrypt — so it travels with the ciphertext rather than in a second
     // entry that could be lost or mismatched independently.
     val stored = cipher.iv + ciphertext
-    preferences.edit()
+    check(preferences.edit()
       .putString(account, android.util.Base64.encodeToString(stored, android.util.Base64.NO_WRAP))
-      .apply()
+      .commit())
   }
 
   /**
@@ -82,12 +82,12 @@ internal class SecretStore(context: Context) {
 
   /** Not an error if there was nothing to remove. */
   fun delete(account: String) {
-    preferences.edit().remove(account).apply()
+    check(preferences.edit().remove(account).commit())
   }
 
   fun contains(account: String): Boolean = preferences.contains(account)
 
-  private fun encryptionKey(): SecretKey {
+  @Synchronized private fun encryptionKey(): SecretKey {
     val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
     (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
 

@@ -57,5 +57,6 @@ dependencies {
   // than registering JNI methods by hand. The `@aar` suffix is
   // load-bearing: the plain jar has no Android native loader and fails
   // at runtime rather than at build time.
-  implementation 'net.java.dev.jna:jna:5.14.0@aar'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+  implementation 'net.java.dev.jna:jna:5.18.1@aar'
 }

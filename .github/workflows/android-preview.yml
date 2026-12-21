@@ -61,3 +61,114 @@ jobs:
           for arch in arm64-v8a x86_64; do
             readelf -lW jniLibs/$arch/libspiritchat_crypto_core_ffi.so | grep LOAD
           done
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Check JS and native interface
+        run: |
+          npm install --legacy-peer-deps
+          node scripts/contact-link.test.mjs
+          node scripts/chat-receive.test.mjs
+          node scripts/check-android.mjs
+          npx tsc --noEmit
+      - name: Prepare standalone Android client
+        run: |
+          node -e "const f='app.json', c=require('./'+f);c.expo.android.versionCode=108000+Number(process.env.GITHUB_RUN_NUMBER);c.expo.version='1.0.0-dev.108.'+process.env.GITHUB_RUN_NUMBER;require('fs').writeFileSync(f,JSON.stringify(c))"
+          npx expo prebuild --platform android --no-install
+          # Never distribute the publicly known signing key in the Expo template.
+          cd android/app
+          rm -f debug.keystore
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=SpiritChat CI Preview"
+      - name: Assemble offline APK with embedded Hermes bundle
+        working-directory: apps/mobile/ios/android
+        env:
+          NODE_ENV: production
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 \
+            -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1536m' --stacktrace
+      - name: Verify installable package
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk SpiritChat.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose SpiritChat.apk
+          "$tools/aapt" dump badging SpiritChat.apk | grep -E '^package:|^native-code:|^sdkVersion:'
+          unzip -Z1 SpiritChat.apk > entries.txt
+          grep -x assets/index.android.bundle entries.txt
+          for arch in arm64-v8a x86_64; do
+            for lib in spiritchat_crypto_core_ffi jnidispatch hermes; do
+              grep -x "lib/$arch/lib$lib.so" entries.txt
+            done
+          done
+          sha256sum SpiritChat.apk > SHA256SUMS
+          cat SHA256SUMS
+          # Allow small artifact clients to verify and reassemble the archive.
+          gzip -c -1 SpiritChat.apk | split -b 24M -d - android.gz.
+          ls -lh android.gz.*
+          test ! -f android.gz.06
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpiritChat-Android
+          path: |
+            apps/mobile/ios/SpiritChat.apk
+            apps/mobile/ios/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.00') != ''
+        with:
+          name: preview-00
+          path: apps/mobile/ios/android.gz.00
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.01') != ''
+        with:
+          name: preview-01
+          path: apps/mobile/ios/android.gz.01
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.02') != ''
+        with:
+          name: preview-02
+          path: apps/mobile/ios/android.gz.02
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.03') != ''
+        with:
+          name: preview-03
+          path: apps/mobile/ios/android.gz.03
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.04') != ''
+        with:
+          name: preview-04
+          path: apps/mobile/ios/android.gz.04
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('apps/mobile/ios/android.gz.05') != ''
+        with:
+          name: preview-05
+          path: apps/mobile/ios/android.gz.05
+          retention-days: 2
+          compression-level: 0
+      - name: Give the Android emulator KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise onboarding, native node and account persistence
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python3 apps/mobile/ios/scripts/android-smoke.py
