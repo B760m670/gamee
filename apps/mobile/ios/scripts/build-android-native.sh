@@ -46,10 +46,10 @@ echo "==> Cross-compiling the crypto core (arm64-v8a, x86_64)"
 cd "$ffi_crate"
 # arm64-v8a is every real phone; x86_64 is the emulator, which is the only
 # way most people will ever run this on a desktop.
-cargo ndk -t arm64-v8a -t x86_64 -o "$jni_libs" build --release --lib
+cargo ndk -t arm64-v8a -t x86_64 -o "$jni_libs" build --locked --release --lib
 
 echo "==> Generating Kotlin bindings"
-cargo build --bin uniffi-bindgen
+cargo build --locked --bin uniffi-bindgen
 rm -rf "$ffi_crate/bindgen-out"
 # Generating from the built library rather than the .udl keeps the
 # bindings honest: they describe what was actually compiled.

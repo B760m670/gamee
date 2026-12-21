@@ -1,0 +1,63 @@
+name: SpiritChat Android preview
+on:
+  push:
+    branches: [codex/spiritchat-android-dev]
+    paths:
+      - 'apps/mobile/ios/**'
+      - 'packages/**'
+      - '.github/workflows/android-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    env:
+      NDK_VERSION: '28.2.13676358'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        id: ffi
+        with:
+          path: apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
+          key: android-jni-v1-${{ env.NDK_VERSION }}-${{ hashFiles('packages/**/src/**/*.rs', 'packages/**/Cargo.*', 'packages/crypto-core-ffi/*.rs', 'apps/mobile/ios/scripts/build-android-native.sh') }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ffi.outputs.cache-hit != 'true'
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Build Android Rust and Kotlin bindings
+        if: steps.ffi.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if ! test -d "$ANDROID_NDK_HOME"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          cargo install cargo-ndk --locked
+          bash scripts/build-android-native.sh
+      - name: Check Android native output
+        run: |
+          cd modules/spiritchat-crypto-core/android/generated
+          test -s java/uniffi/spiritchat_crypto_core_ffi/spiritchat_crypto_core_ffi.kt
+          for arch in arm64-v8a x86_64; do
+            readelf -lW jniLibs/$arch/libspiritchat_crypto_core_ffi.so | grep LOAD
+          done
