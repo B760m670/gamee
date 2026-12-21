@@ -39,6 +39,13 @@ def view(text, click=False, scroll=False, index=0):
             tree = ET.fromstring(adb('exec-out', 'cat', XML))
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
+        if attempt in (2, 6):
+            packages = {n.get('package') for n in tree.iter('node')}
+            print('UI packages', packages, flush=True)
+            if APP not in packages and text == 'Создать аккаунт':
+                key('KEYCODE_WAKEUP')
+                adb('shell', 'wm', 'dismiss-keyguard')
+                fresh_launch()
         options = []
         for n in tree.iter('node'):
             if n.get('package') != APP:
@@ -87,7 +94,7 @@ def send(message):
 
 def fresh_launch():
     adb('shell', 'am', 'force-stop', APP)
-    adb('shell', 'am', 'start', '-W', '-n', APP + '/.MainActivity')
+    print(adb('shell', 'am', 'start', '-W', '-n', APP + '/.MainActivity').decode(), flush=True)
 
 
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():
@@ -97,6 +104,8 @@ adb('shell', 'settings', 'put', 'system', 'screen_off_timeout', '600000')
 adb('install', '--no-incremental', ROOT / 'SpiritChat.apk')
 try:
     adb('logcat', '-c')
+    # Wait for the first boot of System UI and the launcher to settle.
+    time.sleep(10)
     key('KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
     fresh_launch()
@@ -119,7 +128,8 @@ try:
     view('имя или ссылка', True)
     time.sleep(1)
     adb('shell', 'input', 'text', contact)
-    key('ENTER')
+    key('BACK')
+    view('Посмотреть контакт', True)
     view('Добавить и открыть чат', True, scroll=True)
     send('HelloFromSecond')
     fresh_launch()
