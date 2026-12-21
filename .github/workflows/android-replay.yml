@@ -1,4 +1,4 @@
-name: Validate unmodified Android 108.4 on Android 15
+name: Confirm local identity and QR on Android 108.4
 on:
   push:
     branches: [codex/spiritchat-android-dev]

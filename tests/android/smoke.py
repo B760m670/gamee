@@ -62,7 +62,8 @@ def network():
                 seen.add(field)
         peer = re.search(r'peer=(12D3Koo[1-9A-HJ-NP-Za-km-z]{45})', snapshot)
         if peer and len(seen) == 2:
-            print('Observed a valid Peer ID', flush=True)
+            count = re.search(r'ids=(\d+)', snapshot)
+            print('Observed the local Peer ID among', count[1] if count else '?', 'visible IDs', flush=True)
             return peer[1]
         if 'INSTRUMENTATION_CODE: -1' not in snapshot:
             raise RuntimeError('Test instrumentation did not run')
