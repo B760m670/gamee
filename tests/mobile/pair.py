@@ -39,6 +39,13 @@ def view(text, click=False, scroll=False, index=0):
             tree = ET.fromstring(adb('exec-out', 'cat', XML))
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
+        system = [n for n in tree.iter('node') if n.get('package') == 'android']
+        if system and text == 'Создать аккаунт':
+            print('System prompt', [n.get('text','')[:64] for n in system if n.get('text')][:5], flush=True)
+            wait = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait' or n.get('text') == 'Wait'), None)
+            if wait is not None:
+                tap(tuple(map(int, re.findall(r'\d+', wait.get('bounds')))))
+                continue
         if attempt in (2, 6):
             packages = {n.get('package') for n in tree.iter('node')}
             print('UI packages', packages, flush=True)
