@@ -6,7 +6,7 @@ export const unstable_settings = { initialRouteName: 'messages' }
 export default function TabsLayout() {
   return (
     <View style={styles.root}>
-      <NativeTabs tintColor="#2f7bff">
+      <NativeTabs tintColor="#2f7bff" labelVisibilityMode="labeled" indicatorColor="#333339">
         <NativeTabs.Trigger name="contacts" contentStyle={{ backgroundColor: '#000000' }}>
           <NativeTabs.Trigger.Icon md="group" sf={{ default: 'person.2', selected: 'person.2.fill' }} />
           <NativeTabs.Trigger.Label>Контакты</NativeTabs.Trigger.Label>

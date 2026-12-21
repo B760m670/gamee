@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/mobile/ios/**'
       - 'packages/**'
+      - 'tests/android/**'
       - '.github/workflows/android-preview.yml'
 
 permissions:
@@ -175,7 +176,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: python3 apps/mobile/ios/scripts/android-smoke.py
+          script: python3 tests/android/smoke.py
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('apps/mobile/ios/android-chats.png') != ''
         with:
