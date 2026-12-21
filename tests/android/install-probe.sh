@@ -14,4 +14,4 @@ javac --release 11 -classpath "$lib" -d . "$dir/NetworkProbe.java"
 zip -q probe.apk classes.dex
 keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -keysize 2048 -dname "CN=Local Emulator Test"
 "$tools/apksigner" sign --ks test.p12 --ks-pass pass:android probe.apk
-adb install probe.apk
+adb install --no-incremental probe.apk

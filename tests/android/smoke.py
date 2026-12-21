@@ -15,17 +15,24 @@ def adb(*args):
 
 
 def launch():
-    adb('shell', 'am', 'start', '-W', '-n', APP + '/.MainActivity')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
+    adb('shell', 'wm', 'dismiss-keyguard')
+    result = adb('shell', 'am', 'start', '-W', '-n', APP + '/.MainActivity')
+    if b'Status: ok' not in result:
+        raise RuntimeError('MainActivity did not start')
 
 
 def find(label, tap=False, scroll=False):
     for attempt in range(16):
         time.sleep(1)
         try:
+            adb('shell', 'rm', '-f', '/data/local/tmp/spirit.xml')
             adb('shell', 'uiautomator', 'dump', '/data/local/tmp/spirit.xml')
             tree = ET.fromstring(adb('exec-out', 'cat', '/data/local/tmp/spirit.xml'))
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
+        if attempt in (3, 10):
+            print('UI packages', {n.get('package') for n in tree.iter('node')})
         for item in tree.iter('node'):
             attrs = item.attrib
             if any(label in attrs.get(k, '') and 'не запущен' not in attrs.get(k, '')
@@ -66,8 +73,10 @@ def network():
 
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
     raise RuntimeError('Only run on an empty test emulator')
+adb('shell', 'svc', 'power', 'stayon', 'true')
+adb('shell', 'settings', 'put', 'system', 'screen_off_timeout', '600000')
+adb('install', '--no-incremental', ROOT / 'SpiritChat.apk')
 subprocess.run(['bash', pathlib.Path(__file__).with_name('install-probe.sh')], check=True)
-adb('install', ROOT / 'SpiritChat.apk')
 try:
     adb('logcat', '-c')
     launch()
@@ -77,6 +86,10 @@ try:
     find('Чаты')
     find('Мой QR-код и сканер')
     (ROOT / 'android-chats.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    find('Мой QR-код и сканер', tap=True)
+    find('В коде только ключ контакта')
+    find('Сканировать')
+    find('Закрыть', tap=True)
     peer = network()
     adb('shell', 'am', 'force-stop', APP)
     launch()
