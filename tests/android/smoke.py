@@ -1,0 +1,92 @@
+"""Ephemeral emulator only. Never print the UI hierarchy or recovery words."""
+import pathlib
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+APP = 'com.spiritchat.mobile.preview'
+ROOT = pathlib.Path(__file__).resolve().parents[2] / 'apps/mobile/ios'
+PROBE = 'com.spiritchat.test.network'
+
+
+def adb(*args):
+    return subprocess.check_output(['adb', *map(str, args)], timeout=100)
+
+
+def launch():
+    adb('shell', 'am', 'start', '-W', '-n', APP + '/.MainActivity')
+
+
+def find(label, tap=False, scroll=False):
+    for attempt in range(16):
+        time.sleep(1)
+        try:
+            adb('shell', 'uiautomator', 'dump', '/data/local/tmp/spirit.xml')
+            tree = ET.fromstring(adb('exec-out', 'cat', '/data/local/tmp/spirit.xml'))
+        except (ET.ParseError, subprocess.CalledProcessError):
+            continue
+        for item in tree.iter('node'):
+            attrs = item.attrib
+            if any(label in attrs.get(k, '') and 'не запущен' not in attrs.get(k, '')
+                   for k in ('text', 'content-desc', 'hint')):
+                x, y, x2, y2 = map(int, re.findall(r'\d+', attrs['bounds']))
+                if x2 <= x or y2 <= y:
+                    continue
+                if tap:
+                    adb('shell', 'input', 'tap', (x+x2)//2, (y+y2)//2)
+                print('Observed', label, flush=True)
+                return tree
+        if scroll and attempt >= 1:
+            adb('shell', 'input', 'swipe', 500, 1400, 500, 350, 350)
+    raise RuntimeError('Missing control: ' + label)
+
+
+def network():
+    find('Настройки', tap=True)
+    find('Сеть', tap=True, scroll=True)
+    time.sleep(2)
+    seen = set()
+    for _ in range(5):
+        snapshot = adb('shell', 'am', 'instrument', '-w', PROBE + '/.NetworkProbe').decode()
+        for field in ('discovery', 'running'):
+            if field + '=yes' in snapshot and field not in seen:
+                print('Observed', field, flush=True)
+                seen.add(field)
+        peer = re.search(r'peer=(12D3Koo[1-9A-HJ-NP-Za-km-z]{45})', snapshot)
+        if peer and len(seen) == 2:
+            print('Observed a valid Peer ID', flush=True)
+            return peer[1]
+        if 'INSTRUMENTATION_CODE: -1' not in snapshot:
+            raise RuntimeError('Test instrumentation did not run')
+        adb('shell', 'input', 'swipe', 500, 1400, 500, 650, 400)
+        time.sleep(1)
+    raise RuntimeError('Could not confirm discovery, running node and Peer ID')
+
+
+if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
+    raise RuntimeError('Only run on an empty test emulator')
+subprocess.run(['bash', pathlib.Path(__file__).with_name('install-probe.sh')], check=True)
+adb('install', ROOT / 'SpiritChat.apk')
+try:
+    adb('logcat', '-c')
+    launch()
+    find('Создать аккаунт', tap=True)
+    find('Я записал', tap=True, scroll=True)
+    find('Продолжить', tap=True, scroll=True)
+    find('Чаты')
+    find('Мой QR-код и сканер')
+    (ROOT / 'android-chats.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    peer = network()
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    find('Чаты')
+    if network() != peer:
+        raise RuntimeError('Account changed after restart')
+    print('Same Peer ID after process restart')
+finally:
+    adb('shell', 'rm', '-f', '/data/local/tmp/spirit.xml')
+    logs = adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E', 'SpiritChat:W').decode(errors='replace')
+    print(logs[:20000])
+    adb('uninstall', APP)
+    adb('uninstall', PROBE)
