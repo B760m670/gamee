@@ -5,6 +5,8 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
+from avd import dismiss_stalled_launcher
+
 APP = 'com.spiritchat.mobile.preview'
 ROOT = pathlib.Path(__file__).resolve().parents[2] / 'apps/mobile/ios'
 PROBE = 'com.spiritchat.test.network'
@@ -31,17 +33,7 @@ def find(label, tap=False, scroll=False):
             tree = ET.fromstring(adb('exec-out', 'cat', '/data/local/tmp/spirit.xml'))
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
-        # A fresh AVD may still show the system UI wait prompt above the
-        # welcome screen. Only handle it before creating any identity.
-        system = [n for n in tree.iter('node') if n.get('package') == 'android']
-        if system and label == 'Создать аккаунт':
-            print('System prompt', [n.get('text','')[:64] for n in system if n.get('text')][:5], flush=True)
-            wait = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait' or n.get('text') == 'Wait'), None)
-            if wait is not None:
-                x, y, x2, y2 = map(int, re.findall(r'\d+', wait.get('bounds')))
-                adb('shell', 'input', 'tap', (x+x2)//2, (y+y2)//2)
-            else:
-                adb('shell', 'input', 'keyevent', 'BACK')
+        if dismiss_stalled_launcher(tree, adb):
             continue
         if attempt in (3, 10):
             packages = {n.get('package') for n in tree.iter('node')}
@@ -87,7 +79,7 @@ def network():
     raise RuntimeError('Could not confirm discovery, running node and Peer ID')
 
 
-if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
+if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():
     raise RuntimeError('Only run on an empty test emulator')
 adb('shell', 'svc', 'power', 'stayon', 'true')
 adb('shell', 'settings', 'put', 'system', 'screen_off_timeout', '600000')

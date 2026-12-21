@@ -66,13 +66,18 @@ fun main() = runBlocking {
     val id = a.engine.send(b.peer, b.publicKey, "Привет".toByteArray())
     check(b.waitFor("messageReceived", "Привет")["peerId"] == a.peer)
     check(a.waitFor("messageSent", id)["transport"] == "direct")
+    // A charging phone can advertise itself as a relay. It must still
+    // receive a reply without needing a third node or a reverse QR scan.
+    b.engine.handle(Event.MixRelayDiscovered(a.peer))
     val reply = b.engine.send(a.peer, a.publicKey, "ответ".toByteArray())
     a.waitFor("messageReceived", "ответ")
-    b.waitFor("messageSent", reply)
+    check(b.waitFor("messageSent", reply)["transport"] == "direct")
     println("OK one-way dial, authenticated first contact, Russian text, ACK and reply")
+    a.engine.handle(Event.MixRelayDiscovered(b.peer))
     a.direct = false
     val queued = a.engine.send(b.peer, b.publicKey, "after restart".toByteArray())
     a.waitFor("messageFailed", queued)
+    check(b.received.none { it["plaintext"] == "after restart" })
     a.restart()
     a.direct = true
     a.engine.handle(Event.PeerConnected(b.peer))

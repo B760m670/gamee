@@ -203,7 +203,11 @@ internal class ChatEngine(
     if (closed || blocked(peer) || active.containsKey(peer) || peer in backoff) return
     val item = front(peer) ?: return
     val first = item.optBoolean("first") || !sessions.has(peer)
-    val mix = !first && relays.any { it in connected }
+    // A correspondent announcing itself as the only relay cannot act as
+    // an independent mailbox for its own replies. A first-hop receipt in
+    // that case leaves the reply stranded. Use direct delivery only with
+    // explicit permission. Otherwise keep it queued for a distinct relay.
+    val mix = !first && relays.any { it != peer && it in connected }
     try {
       when {
         !mix && !direct() -> failed(peer, if (first)

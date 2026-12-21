@@ -160,15 +160,34 @@ jobs:
           path: apps/mobile/ios/android.gz.05
           retention-days: 2
           compression-level: 0
-      - name: Give the Android emulator KVM access
+
+  emulator:
+    needs: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [smoke, pair]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpiritChat-Android
+          path: apps/mobile/ios
+      - name: Verify the assembled APK and enable KVM
         run: |
-          # Discard intermediate C++ and Gradle outputs before installing the AVD.
-          rm -rf android/app/build android/app/.cxx android/build
-          df -h .
+          cd apps/mobile/ios
+          sha256sum --check SHA256SUMS
+          if test "${{ matrix.scenario }}" = "pair"; then
+            python3 -m pip install zxing-cpp Pillow
+          fi
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Exercise onboarding, native node and account persistence
+      - name: Exercise onboarding, native node, QR and two-account replies
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -176,7 +195,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: python3 tests/android/smoke.py
+          script: python3 tests/android/${{ matrix.scenario }}.py
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('apps/mobile/ios/android-chats.png') != ''
         with:
