@@ -64,6 +64,21 @@ def view(text, click=False, scroll=False, index=0):
             bounds = tuple(map(int, re.findall(r'\d+', n.get('bounds'))))
             if len(bounds) == 4 and bounds[0] < bounds[2] and bounds[1] < bounds[3]:
                 options.append(bounds)
+        if text == 'Без имени' and options:
+            # Android may expose both the row's description and its child text.
+            # Select by the two rows' vertical positions, ignoring duplicates.
+            print('Account row bounds', options, flush=True)
+            options.sort(key=lambda rect: rect[1] + rect[3])
+            if options[-1][1] > options[0][3]:
+                options = [options[0], options[-1]]
+            else:
+                options = []
+        if text == 'ReplyFromFirst' and attempt == 2:
+            for n in tree.iter('node'):
+                if n.get('package') == APP:
+                    text_on_screen = n.get('text','') + ' ' + n.get('content-desc','')
+                    if re.search('[а-яА-Я]|HelloFromSecond|ReplyFromFirst', text_on_screen):
+                        print('Test inbox', re.sub(r'[0-9]', '#', text_on_screen)[:100], flush=True)
         if len(options) > index:
             if click:
                 tap(options[index])
