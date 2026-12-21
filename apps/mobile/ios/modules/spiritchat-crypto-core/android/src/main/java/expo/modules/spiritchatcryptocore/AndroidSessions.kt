@@ -208,10 +208,13 @@ internal class AndroidSessions(
     val now = System.nanoTime()
     if (running.size > 1 && (lastConnect == 0L || now - lastConnect >= 15_000_000_000L)) {
       for (target in running.values) {
-        val loopback = target.addresses.filter { it.startsWith("/ip4/127.0.0.1/tcp/") }
-        if (loopback.isEmpty()) continue
+        // Some Android kernels disallow wildcard listeners. In that case
+        // Rust binds the device's routed interface and exposes no loopback.
+        val tcp = target.addresses.filter { "/tcp/" in it && "/p2p/" !in it }
+        val local = tcp.filter { it.startsWith("/ip4/127.0.0.1/") }.ifEmpty { tcp }
+        if (local.isEmpty()) continue
         for (dialer in running.values) if (dialer !== target) {
-          runCatching { dialer.node.dial(target.peer, loopback) }
+          runCatching { dialer.node.dial(target.peer, local) }
         }
       }
       lastConnect = now

@@ -44,11 +44,17 @@ internal class ChatEngine(
   private val relays = mutableSetOf<String>()
   private enum class Phase { DIAL, CARD, DIRECT, MIX }
   private val active = mutableMapOf<String, Phase>()
+  private val retries = mutableMapOf<String, Int>()
+  private val backoff = mutableMapOf<String, Job>()
   private var exhausted = true
   private var lastBatch = 0L
   private var closed = false
 
-  @Synchronized fun close() { closed = true }
+  @Synchronized fun close() {
+    closed = true
+    backoff.values.forEach { it.cancel() }
+    backoff.clear()
+  }
 
   private fun persist() {
     check(!closed)
@@ -89,6 +95,8 @@ internal class ChatEngine(
     if (value == "none") consent.remove(peer) else consent.put(peer, value)
     if (blocked(peer)) {
       queues.remove(peer)
+      backoff.remove(peer)?.cancel()
+      retries.remove(peer)
       media.cancel(peer)
     }
     persist()
@@ -123,7 +131,31 @@ internal class ChatEngine(
       "localId" to item.getString("id"), "reason" to reason))
   }
 
+  // A local discovery dial can race a targeted invitation. Give an incoming
+  // connection priority, then retry with the authenticated destination.
+  private fun failedDial(peer: String, reason: String) {
+    if (active.remove(peer) != Phase.DIAL) return
+    val current = front(peer) ?: return
+    val n = retries[peer] ?: 0
+    if (n >= 2 || !direct()) {
+      retries.remove(peer)
+      failed(peer, reason)
+      return
+    }
+    retries[peer] = n + 1
+    backoff[peer] = scope.launch {
+      delay(if (n == 0) 1200L else 3500L)
+      synchronized(this@ChatEngine) {
+        if (backoff[peer] === coroutineContext[Job]) {
+          backoff.remove(peer)
+          if (current === front(peer)) attempt(peer)
+        }
+      }
+    }
+  }
+
   private fun finish(peer: String, transport: String) {
+    retries.remove(peer)
     active.remove(peer)
     val item = front(peer)
     if (item != null) {
@@ -168,7 +200,7 @@ internal class ChatEngine(
   }
 
   private fun attempt(peer: String, card: FfiContactCard? = null) {
-    if (closed || blocked(peer) || active.containsKey(peer)) return
+    if (closed || blocked(peer) || active.containsKey(peer) || peer in backoff) return
     val item = front(peer) ?: return
     val first = item.optBoolean("first") || !sessions.has(peer)
     val mix = !first && relays.any { it in connected }
@@ -216,12 +248,14 @@ internal class ChatEngine(
     when (e) {
       is Event.PeerConnected -> {
         connected.add(e.peerId)
+        backoff.remove(e.peerId)?.cancel()
+        retries.remove(e.peerId)
         if (active[e.peerId] == Phase.DIAL) active.remove(e.peerId)
         if (e.peerId in relays) retry() else attempt(e.peerId)
       }
       is Event.PeerDisconnected -> connected.remove(e.peerId)
       is Event.MixRelayDiscovered -> if (relays.add(e.peerId)) retry()
-      is Event.DialFailed -> e.peerId?.let { if (active[it] == Phase.DIAL) failed(it, e.reason) }
+      is Event.DialFailed -> e.peerId?.let { if (active[it] == Phase.DIAL) failedDial(it, e.reason) }
       is Event.SingleUseBlobsExhausted -> if (e.id.contentEquals(CARD)) {
         exhausted = true
         refill()

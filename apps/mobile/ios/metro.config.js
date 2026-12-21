@@ -15,6 +15,9 @@ const config = getDefaultConfig(projectRoot);
 
 const originalResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === 'android' && moduleName === 'expo-glass-effect') {
+    return { type: 'sourceFile', filePath: path.resolve(projectRoot, 'shims/GlassView.android.tsx') };
+  }
   // Hermes can't compile dynamic import(variable) from OpenTelemetry
   if (moduleName.startsWith('@opentelemetry/')) {
     return { type: 'empty' };

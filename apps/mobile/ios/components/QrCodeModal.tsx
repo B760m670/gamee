@@ -84,7 +84,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
     if (!permission?.granted) {
       const { granted } = await requestPermission()
       if (!granted) {
-        Alert.alert('Нет доступа к камере', 'Разрешите доступ в настройках iOS или вставьте ссылку в поиск на вкладке «Чаты».')
+        Alert.alert('Нет доступа к камере', 'Разрешите доступ в настройках устройства или вставьте ссылку в поиск на вкладке «Чаты».')
         return
       }
     }

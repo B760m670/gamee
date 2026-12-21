@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { View, TextInput, Pressable, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import {
@@ -20,6 +20,12 @@ const MIN_VOICE_MS = 500
 export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
   const [text, setText] = useState('')
   const [recording, setRecording] = useState(false)
+  const holding = useRef(false)
+  const recordingNow = useRef(false)
+  useEffect(() => () => {
+    holding.current = false
+    if (recordingNow.current) voiceRecordingCancel()
+  }, [])
   const canSend = text.trim().length > 0
 
   function handleSend() {
@@ -29,13 +35,15 @@ export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
   }
 
   async function startRecording() {
-    if (!onSendVoice) return
+    if (!onSendVoice || recordingNow.current) return
+    holding.current = true
     try {
       if (!hasMicrophonePermission()) {
         const granted = await requestMicrophonePermission()
-        if (!granted) return
+        if (!granted || !holding.current) return
       }
       voiceRecordingStart()
+      recordingNow.current = true
       setRecording(true)
     } catch {
       setRecording(false)
@@ -43,7 +51,9 @@ export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
   }
 
   function stopRecording() {
-    if (!recording) return
+    holding.current = false
+    if (!recordingNow.current) return
+    recordingNow.current = false
     setRecording(false)
     const result = voiceRecordingStop()
     if (result && result.durationMs >= MIN_VOICE_MS) {

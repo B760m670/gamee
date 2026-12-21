@@ -35,7 +35,7 @@ def find(label, tap=False, scroll=False):
                 if tap:
                     adb('shell', 'input', 'tap', (x+x2)//2, (y+y2)//2)
                 print('Observed', label, flush=True)
-                return
+                return tree
         if scroll and attempt >= 1:
             adb('shell', 'input', 'swipe', 500, 1400, 500, 350, 350)
     raise RuntimeError('Missing control: ' + label)
@@ -46,21 +46,29 @@ def network():
     find('Сеть', tap=True, scroll=True)
     find('Обнаружение через интернет')
     find('запущен', scroll=True)
+    tree = find('12D3Koo', scroll=True)
+    return re.search(r'12D3Koo[1-9A-HJ-NP-Za-km-z]{45}', ET.tostring(tree, encoding='unicode'))[0]
 
 
+if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
+    raise RuntimeError('Only run on an empty test emulator')
+adb('install', ROOT / 'SpiritChat.apk')
 try:
-    adb('install', '-r', ROOT / 'SpiritChat.apk')
     adb('logcat', '-c')
     launch()
     find('Создать аккаунт', tap=True)
     find('Я записал', tap=True, scroll=True)
     find('Продолжить', tap=True, scroll=True)
     find('Чаты')
-    network()
+    find('Мой QR-код и сканер')
+    (ROOT / 'android-chats.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    peer = network()
     adb('shell', 'am', 'force-stop', APP)
     launch()
     find('Чаты')
-    network()
+    if network() != peer:
+        raise RuntimeError('Account changed after restart')
+    print('Same Peer ID after process restart')
 finally:
     adb('shell', 'rm', '-f', '/data/local/tmp/spirit.xml')
     logs = adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E', 'SpiritChat:W').decode(errors='replace')

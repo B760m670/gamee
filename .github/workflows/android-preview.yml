@@ -99,14 +99,15 @@ jobs:
           unzip -Z1 SpiritChat.apk > entries.txt
           grep -x assets/index.android.bundle entries.txt
           for arch in arm64-v8a x86_64; do
-            for lib in spiritchat_crypto_core_ffi jnidispatch hermes; do
+            for lib in spiritchat_crypto_core_ffi jnidispatch reactnative; do
               grep -x "lib/$arch/lib$lib.so" entries.txt
             done
+            grep -E "^lib/$arch/libhermes(vm)?[.]so$" entries.txt
           done
           sha256sum SpiritChat.apk > SHA256SUMS
           cat SHA256SUMS
           # Allow small artifact clients to verify and reassemble the archive.
-          gzip -c -1 SpiritChat.apk | split -b 24M -d - android.gz.
+          gzip -c -6 SpiritChat.apk | split -b 24M -d - android.gz.
           ls -lh android.gz.*
           test ! -f android.gz.06
       - uses: actions/upload-artifact@v4
@@ -160,6 +161,9 @@ jobs:
           compression-level: 0
       - name: Give the Android emulator KVM access
         run: |
+          # Discard intermediate C++ and Gradle outputs before installing the AVD.
+          rm -rf android/app/build android/app/.cxx android/build
+          df -h .
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -172,3 +176,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: python3 apps/mobile/ios/scripts/android-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('apps/mobile/ios/android-chats.png') != ''
+        with:
+          name: android-chats
+          path: apps/mobile/ios/android-chats.png
+          retention-days: 3
