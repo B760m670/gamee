@@ -72,5 +72,5 @@ try:
 finally:
     adb('shell', 'rm', '-f', '/data/local/tmp/spirit.xml')
     logs = adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E', 'SpiritChat:W').decode(errors='replace')
-    print(logs[-4500:])
+    print(logs[:20000])
     adb('uninstall', APP)

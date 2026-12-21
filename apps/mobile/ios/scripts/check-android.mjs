@@ -10,3 +10,8 @@ ok(swift.length >= 64)
 deepStrictEqual(methods(kotlin), swift)
 ok(!kotlin.includes('notPortedYet'))
 console.log('Android implements the same', swift.length, 'method names as Swift')
+
+// Expo Router calls isLiquidGlassAvailable immediately on module load.
+const project = new URL('../', import.meta.url)
+const metro = readFileSync(new URL('metro.config.js', project), 'utf8')
+ok(!metro.includes('expo-glass-effect'), 'Keep Expo Router feature detection on the real package')

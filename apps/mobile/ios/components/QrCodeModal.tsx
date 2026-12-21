@@ -4,7 +4,7 @@ import {
 } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from './GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'

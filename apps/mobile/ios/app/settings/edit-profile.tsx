@@ -3,7 +3,7 @@ import {
   View, Text, TextInput, Pressable, Alert,
   KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView, StyleSheet,
 } from 'react-native'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'

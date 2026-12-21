@@ -2,7 +2,7 @@ import { useState } from 'react'
 import {
   View, Text, Pressable, ScrollView, StyleSheet,
 } from 'react-native'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'

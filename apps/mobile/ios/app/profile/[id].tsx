@@ -2,7 +2,7 @@ import {
   View, Text, Pressable, ScrollView, Alert, StyleSheet,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PeerAvatar } from '../../components/PeerAvatar'
