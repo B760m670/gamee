@@ -83,9 +83,25 @@ def send(message):
     view('Сообщение', True)
     time.sleep(1)
     adb('shell', 'input', 'text', message)
-    _, y1, _, y2 = view(message)
-    adb('shell', 'input', 'tap', 1002, (y1+y2)//2)
-    view('Принято нодой собеседника')
+    _, y1, x2, y2 = view(message)
+    row = ET.fromstring(adb('exec-out', 'cat', XML))
+    controls = []
+    for n in row.iter('node'):
+        if n.get('package') != APP or n.get('clickable') != 'true':
+            continue
+        b = tuple(map(int, re.findall(r'\d+', n.get('bounds'))))
+        if b[0] >= x2 and b[1] <= (y1+y2)//2 <= b[3]:
+            controls.append(b)
+    print('Send controls', controls, flush=True)
+    tap(controls[0] if controls else (980, y1, 1024, y2))
+    time.sleep(3)
+    view(message)
+    tree = ET.fromstring(adb('exec-out', 'cat', XML))
+    for n in tree.iter('node'):
+        if n.get('package') == APP:
+            info = ' '.join(n.get(k,'') for k in ('text','content-desc','hint'))
+            if re.search('[а-яА-Я]|'+message, info):
+                print('Test chat:', n.get('class'), re.sub(r'[0-9]', '#', info)[:160], flush=True)
     # Close keyboard if still visible, then close the thread.
     if b'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
         key('BACK')
