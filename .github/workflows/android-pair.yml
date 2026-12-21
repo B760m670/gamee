@@ -29,6 +29,23 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test UI changes against the previously built native libraries
+        working-directory: apps/mobile/ios
+        env:
+          NODE_ENV: production
+        run: |
+          npm install --legacy-peer-deps --include=dev
+          npx expo export:embed --platform android --entry-file node_modules/expo-router/entry.js --dev false --minify false --bundle-output build.js
+          mkdir -p assets
+          node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -O -emit-binary -out assets/index.android.bundle build.js
+          zip -q SpiritChat.apk assets/index.android.bundle
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/zipalign" -P 16 -f 4 SpiritChat.apk aligned.apk
+          keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -keysize 3072 -dname "CN=Emulator Test"
+          "$tools/apksigner" sign --ks test.p12 --ks-pass pass:android --out SpiritChat.apk aligned.apk
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

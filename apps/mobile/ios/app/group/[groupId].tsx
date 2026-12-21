@@ -42,7 +42,7 @@ export default function GroupChatScreen() {
   )
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
+    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
         <Pressable onPress={() => router.back()} style={s.backOverlay}>
           <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">

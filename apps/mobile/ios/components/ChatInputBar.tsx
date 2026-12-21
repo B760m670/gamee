@@ -86,7 +86,7 @@ export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
         )}
       </View>
       {canSend ? (
-        <Pressable onPress={handleSend} style={s.send}>
+        <Pressable onPress={handleSend} style={s.send} accessibilityRole="button" accessibilityLabel="Отправить сообщение">
           <Ionicons name="arrow-up" size={22} color="#fff" />
         </Pressable>
       ) : (

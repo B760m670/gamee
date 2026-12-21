@@ -45,7 +45,9 @@ def view(text, click=False, scroll=False, index=0):
             wait = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait' or n.get('text') == 'Wait'), None)
             if wait is not None:
                 tap(tuple(map(int, re.findall(r'\d+', wait.get('bounds')))))
-                continue
+            else:
+                key('BACK')
+            continue
         if attempt in (2, 6):
             packages = {n.get('package') for n in tree.iter('node')}
             print('UI packages', packages, flush=True)
@@ -90,29 +92,19 @@ def send(message):
     view('Сообщение', True)
     time.sleep(1)
     adb('shell', 'input', 'text', message)
-    _, y1, x2, y2 = view(message)
-    row = ET.fromstring(adb('exec-out', 'cat', XML))
-    controls = []
-    for n in row.iter('node'):
-        if n.get('package') != APP or n.get('clickable') != 'true':
-            continue
-        b = tuple(map(int, re.findall(r'\d+', n.get('bounds'))))
-        if b[0] >= x2 and b[1] <= (y1+y2)//2 <= b[3]:
-            controls.append(b)
-    print('Send controls', controls, flush=True)
-    tap(controls[0] if controls else (980, y1, 1024, y2))
-    time.sleep(3)
+    button = view('Отправить сообщение')
+    print('Send button bounds', button, flush=True)
+    tap(button)
+    view(message)
+    time.sleep(2)
     view(message)
     tree = ET.fromstring(adb('exec-out', 'cat', XML))
     for n in tree.iter('node'):
-        if n.get('package') == APP:
-            info = ' '.join(n.get(k,'') for k in ('text','content-desc','hint'))
-            if re.search('[а-яА-Я]|'+message, info):
-                print('Test chat:', n.get('class'), re.sub(r'[0-9]', '#', info)[:160], flush=True)
-    # Close keyboard if still visible, then close the thread.
-    if b'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
-        key('BACK')
-    key('BACK')
+        if n.get('package') == APP and n.get('class') == 'android.widget.EditText':
+            assert message not in n.get('text',''), 'The message is still in the input'
+    for status in ('Принято нодой собеседника', 'Принято ретранслятором', 'В очереди', 'Отправляется'):
+        if status in ET.tostring(tree, encoding='unicode'):
+            print('Observed', status, flush=True)
 
 
 def fresh_launch():
