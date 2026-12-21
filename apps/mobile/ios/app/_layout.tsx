@@ -1,3 +1,4 @@
+import { AndroidUpdates } from '../components/AndroidUpdates'
 import { Component, useEffect } from 'react'
 import { View, Text, ScrollView } from 'react-native'
 import { Stack } from 'expo-router'
@@ -149,6 +150,7 @@ export default function RootLayout() {
             >
               <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
             </Stack>
+            <AndroidUpdates />
           </QueryClientProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>

@@ -1,3 +1,4 @@
+import { UpdatesRow } from '../../components/AndroidUpdates'
 import { useState } from 'react'
 import {
   View, Text, Pressable, ScrollView, StyleSheet,
@@ -79,6 +80,7 @@ export default function SettingsScreen() {
           <Text style={s.rowLabel}>Сеть</Text>
           <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.3)" />
         </SettingsRow>
+        <UpdatesRow />
       </ScrollView>
 
       {/* QR button (left) */}

@@ -58,6 +58,10 @@ def find(label, tap=False, scroll=False):
 
 def network():
     find('Настройки', tap=True)
+    find('Обновления', tap=True, scroll=True)
+    find('Версия на устройстве')
+    find('Автопроверка')
+    find('Закрыть', tap=True)
     find('Сеть', tap=True, scroll=True)
     time.sleep(2)
     seen = set()

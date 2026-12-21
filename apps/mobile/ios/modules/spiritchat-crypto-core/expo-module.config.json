@@ -4,6 +4,6 @@
     "modules": ["SpiritchatCryptoCoreModule"]
   },
   "android": {
-    "modules": ["expo.modules.spiritchatcryptocore.SpiritchatCryptoCoreModule"]
+    "modules": ["expo.modules.spiritchatcryptocore.SpiritchatCryptoCoreModule", "expo.modules.spiritchatcryptocore.SpiritUpdatesModule"]
   }
 }
