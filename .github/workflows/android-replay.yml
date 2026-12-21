@@ -1,0 +1,43 @@
+name: Android emulator diagnostics
+on:
+  push:
+    branches: [codex/spiritchat-android-dev]
+    paths: ['.github/workflows/android-replay.yml']
+
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpiritChat-Android
+          run-id: 50860495289
+          github-token: ${{ github.token }}
+          path: apps/mobile/ios
+      - name: Confirm the build and enable KVM
+        run: |
+          cd apps/mobile/ios
+          echo "afe38737324f5d3e6c01eb68c52159c94df6feca4c1111fd14886b75de14af52  SpiritChat.apk" | sha256sum --check
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: |
+            adb install apps/mobile/ios/SpiritChat.apk
+            adb logcat -c
+            adb shell am start -W -n com.spiritchat.mobile.preview/.MainActivity
+            sleep 12
+            adb logcat -d -s AndroidRuntime:E ReactNativeJS:E ReactNative:W SpiritChat:W ExpoModulesCore:W
