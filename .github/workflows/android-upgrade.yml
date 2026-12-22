@@ -1,0 +1,59 @@
+name: Android preview upgrade check
+on:
+  push:
+    branches: [codex/spiritchat-android-dev]
+    paths: ['.github/workflows/android-upgrade.yml', 'tests/mobile-updates/upgrade.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the current preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          base=https://github.com/B760m670/gamee/releases/download/android-preview
+          curl -fsSL --retry 3 "$base/update.json" -o update.json
+          code=$(jq -er '.versionCode | numbers' update.json)
+          test "$code" -ge 108008
+          test "$(jq -r .apkUrl update.json)" = "$base/SpiritChat-$code.apk"
+          curl -fsSL --retry 3 "$base/SpiritChat-$code.apk" -o release.apk
+          echo "$(jq -r .sha256 update.json)  release.apk" | sha256sum --check
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs release.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: 614044a1aa4b15ed3ebc4791fcae4fd94576887f50145663ba88a84ad1de4879'
+          "$tools/aapt2" dump badging release.apk > package.txt
+          grep -F "package: name='com.spiritchat.mobile.preview' versionCode='$code'" package.txt
+          # Future releases can directly exercise the two public signed APKs.
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-preview" --jq '.assets[].name' | sed -n 's/^SpiritChat-\([0-9]*\)\.apk$/\1/p' | awk -v code="$code" '$1<code' | sort -n | tail -1)
+          if test -n "$previous"; then
+            curl -fsSL --retry 3 "$base/SpiritChat-$previous.apk" -o before.apk
+            "$tools/apksigner" verify --print-certs before.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: 614044a1aa4b15ed3ebc4791fcae4fd94576887f50145663ba88a84ad1de4879'
+            mv release.apk after.apk
+          else
+            # 108.7 predates the channel. The archived CI build has a temporary
+            # certificate, so sign BOTH test copies with one disposable key.
+            gh run download 50875177349 -n SpiritChat-Android -D baseline
+            echo "27020747e3a7b74ce385c42d9cafa669c623b09198903346523045d3b190429c  baseline/SpiritChat.apk" | sha256sum --check
+            keytool -genkeypair -keystore test.p12 -storepass android -alias test -keyalg RSA -keysize 3072 -dname "CN=Emulator Test"
+            "$tools/apksigner" sign --ks test.p12 --ks-pass pass:android --out before.apk baseline/SpiritChat.apk
+            "$tools/apksigner" sign --ks test.p12 --ks-pass pass:android --out after.apk release.apk
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python3 tests/mobile-updates/upgrade.py
