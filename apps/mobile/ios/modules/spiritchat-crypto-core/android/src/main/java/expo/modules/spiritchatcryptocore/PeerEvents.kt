@@ -48,10 +48,16 @@ internal fun Event.encode(identity: FfiIdentity, blobs: File): Payload = when (t
   is Event.AddressAnnouncementFailed -> event("addressAnnouncementFailed", "reason" to reason)
   is Event.SingleUseBlobsExhausted -> event("singleUseBlobsExhausted", "id" to id.hex())
   is Event.BlobFetched -> {
-    val file = File(blobs, id.hex())
-    // Only publish content-addressed blobs to the UI. A one-use card has a fixed ID.
-    if (blobContentId(bytes).contentEquals(id)) file.writeBytes(bytes)
-    event("blobFetched", "peerId" to peerId, "id" to id.hex(), "localPath" to file.localUri())
+    if (id.contentEquals("spiritchat-avatar-pointer-v1".toByteArray()) && bytes.size <= 64) {
+      event("blobFetched", "peerId" to peerId, "id" to id.hex(), "avatarPointer" to bytes.decodeToString(), "localPath" to "")
+    } else {
+      val file = File(blobs, id.hex())
+      if (id.size == 32 && blobContentId(bytes).contentEquals(id) && runCatching { file.writeBytes(bytes) }.isSuccess) {
+        event("blobFetched", "peerId" to peerId, "id" to id.hex(), "localPath" to file.localUri())
+      } else {
+        event("blobFetchFailed", "peerId" to peerId, "id" to id.hex(), "reason" to "Invalid or unwritable blob")
+      }
+    }
   }
   is Event.BlobFetchFailed -> event("blobFetchFailed", "peerId" to peerId, "id" to id.hex(), "reason" to reason)
   is Event.ContactCardAnnounced -> event("contactCardAnnounced")
@@ -80,6 +86,7 @@ internal fun Event.encode(identity: FfiIdentity, blobs: File): Payload = when (t
   is Event.UsernameAnnounced -> event("usernameAnnounced", "username" to username)
   is Event.UsernameAnnouncementFailed -> event("usernameAnnouncementFailed", "username" to username, "reason" to reason)
   is Event.ChainTipChanged -> event("chainTipChanged", "height" to height.toDouble(), "hash" to hash)
+  is Event.UsernameClaimResult -> event("usernameClaimResult", "username" to username, "queued" to queued)
   is Event.LedgerSubmissionRejected -> event("ledgerSubmissionRejected", "reason" to reason)
   is Event.UsernameOwnerResolved -> event("usernameOwnerResolved", "username" to username,
     "ownerPublicKeyBase64" to ownerPublicKey.b64(), "claimedAtHeight" to claimedAtHeight.toDouble()) +

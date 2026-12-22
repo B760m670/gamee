@@ -10,8 +10,6 @@ import {
   blobLocalPath,
   blobClear,
   blobReserve,
-  queryLedgerUsernameOwner,
-  submitLedgerUsernameClaim,
   signOut as nativeSignOut,
   accountSlots as nativeAccountSlots,
   activeAccountSlot,
@@ -359,33 +357,7 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       })()
     }
 
-    // Unlike the old DHT claims, a confirmed ledger claim never expires or
-    // needs re-publishing — it's permanent chain state. But this node's
-    // *local* mempool is never persisted (see p2p-core's node.rs), so a
-    // claim submitted just before the app last closed could easily have
-    // been lost before any miner included it. Reconcile on every launch,
-    // without blocking startup on it: if the chain already shows this
-    // device as the owner, there's nothing to do; if someone else's claim
-    // won a race that happened while this device was offline, drop the
-    // now-invalid local name instead of continuing to show one that isn't
-    // actually held; otherwise (not found yet) resubmit — safe either way,
-    // since it's the same username/owner claim regardless of how many
-    // times it's (re)signed.
-    if (storedUsername) {
-      queryLedgerUsernameOwner(storedUsername)
-        .then((owner) => {
-          if (get().fingerprint !== fingerprint || get().username !== storedUsername ||
-              !hasIdentity() || cryptoCoreFingerprint() !== fingerprint) return
-          if (owner.status === 'found' && owner.ownerPublicKeyBase64 === get().publicKey) return
-          if (owner.status === 'found') {
-            AsyncStorage.removeItem(usernameKey(fingerprint)).catch(() => {})
-            set({ username: null })
-            return
-          }
-          submitLedgerUsernameClaim(storedUsername).catch(() => {})
-        })
-        .catch(() => {})
-    }
+    // The account-scoped watcher in app/_layout reconciles saved and pending names.
   },
 
   setDisplayName: async (name) => {

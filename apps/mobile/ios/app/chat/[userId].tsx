@@ -13,6 +13,7 @@ import { PeerAvatar } from '../../components/PeerAvatar'
 import { MessageBubble } from '../../components/MessageBubble'
 import { ChatInputBar } from '../../components/ChatInputBar'
 import { useMediaAttach } from '../../hooks/useMediaAttach'
+import { useContactsStore } from '../../store/contacts'
 import { useChatStore, type ChatMessage, type PeerInfo } from '../../store/chat'
 
 const BTN_H = 44
@@ -33,6 +34,9 @@ export default function ChatScreen() {
   // conversation from the Chats list doesn't, so fall back to what's
   // already known locally — either is enough for `openConversation`.
   const known = useChatStore(s => s.conversations[peerId] ?? s.activePeers[peerId])
+  const account = useChatStore(s => s.myFingerprint)
+  const contact = useContactsStore(s => s.myFingerprint === account && !!s.contacts[peerId])
+  const request = useChatStore(s => !!s.conversations[peerId] && !s.conversations[peerId].accepted)
   const openConversation = useChatStore(s => s.openConversation)
   const sendMessage = useChatStore(s => s.sendMessage)
   const sendVoice = useChatStore(s => s.sendVoice)
@@ -140,7 +144,15 @@ export default function ChatScreen() {
         </Pressable>
       )}
       <View style={{ paddingBottom: insets.bottom + 6 }}>
-        <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />
+        {request && !contact ? (
+          <Pressable
+            accessibilityRole="button"
+            style={{ padding: 16, alignItems: 'center' }}
+            onPress={() => useChatStore.getState().acceptRequest(peerId).catch(() => Alert.alert('Не удалось сохранить решение', 'Попробуйте ещё раз.'))}
+          >
+            <Text style={{ color: '#4592FF', fontSize: 17, fontWeight: '600' }}>Принять запрос</Text>
+          </Pressable>
+        ) : ready && <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />}
       </View>
     </KeyboardAvoidingView>
   )

@@ -62,7 +62,7 @@ final class MiningController {
     UIDevice.current.isBatteryMonitoringEnabled = true
 
     let center = NotificationCenter.default
-    center.addObserver(self, selector: #selector(reevaluate), name: UIApplication.willEnterForegroundNotification, object: nil)
+    center.addObserver(self, selector: #selector(reevaluate), name: UIApplication.didBecomeActiveNotification, object: nil)
     center.addObserver(self, selector: #selector(reevaluate), name: UIApplication.didEnterBackgroundNotification, object: nil)
     center.addObserver(self, selector: #selector(reevaluate), name: UIDevice.batteryStateDidChangeNotification, object: nil)
 
@@ -105,8 +105,12 @@ final class MiningController {
     let shouldMine = isForeground && isCharging
 
     if shouldMine && !isMining {
-      try? session.node.startMining(publicKey: identity.publicKeyBytes)
-      isMining = true
+      do {
+        try session.node.startMining(publicKey: identity.publicKeyBytes)
+        isMining = true
+      } catch {
+        isMining = false
+      }
     } else if !shouldMine && isMining {
       try? session.node.stopMining()
       isMining = false

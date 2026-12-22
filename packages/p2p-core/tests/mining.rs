@@ -126,6 +126,20 @@ async fn a_submitted_claim_gets_mined_into_a_block_by_a_connected_peer() {
     let alice_peer_id = alice.local_peer_id();
 
     let alice_addr = wait_for_concrete_listen_addr(&mut alice).await;
+    // Submit before there is anybody to receive the publication.
+    let claimant = identity(5);
+    let claim = Transaction::new_claim(&claimant, "carol", 1, Block::genesis().hash(), [9; 8]).unwrap();
+    alice.command(Command::SubmitUsernameClaim { transaction: claim }).unwrap();
+    tokio::time::timeout(WAIT_TIMEOUT, async {
+        while let Some(event) = alice.next_event().await {
+            if let P2pEvent::UsernameClaimResult { username, queued } = event {
+                assert_eq!(username, "carol");
+                assert!(queued);
+                return;
+            }
+        }
+        panic!("node exited before acknowledging the claim");
+    }).await.expect("no local acknowledgement");
     bob.command(Command::Dial { peer: alice_peer_id, known_addresses: vec![alice_addr] }).unwrap();
     tokio::time::timeout(WAIT_TIMEOUT, async {
         loop {
@@ -141,12 +155,9 @@ async fn a_submitted_claim_gets_mined_into_a_block_by_a_connected_peer() {
     })
     .await
     .expect("alice and bob never connected");
-    // Let gossipsub's mesh form before submitting anything.
+    // Let the subscription trigger publication of the pending claim.
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
-    let claimant = identity(5);
-    let claim = Transaction::new_claim(&claimant, "carol", 1, Block::genesis().hash(), [9; 8]).unwrap();
-    alice.command(Command::SubmitUsernameClaim { transaction: claim }).unwrap();
     // Let the claim reach bob's mempool over gossip before bob starts
     // mining, so the very first candidate bob assembles already includes
     // it (not strictly required for correctness — a later restart would

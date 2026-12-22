@@ -34,7 +34,7 @@ export type P2pEvent = EventOrigin & (
   | { type: 'addressesAnnounced' }
   | { type: 'addressAnnouncementFailed'; reason: string }
   | { type: 'singleUseBlobsExhausted'; id: string }
-  | { type: 'blobFetched'; peerId: string; id: string; localPath: string }
+  | { type: 'blobFetched'; peerId: string; id: string; localPath: string; avatarPointer?: string }
   | { type: 'blobFetchFailed'; peerId: string; id: string; reason: string }
   | { type: 'contactCardAnnounced' }
   | { type: 'contactCardAnnouncementFailed'; reason: string }
@@ -50,6 +50,7 @@ export type P2pEvent = EventOrigin & (
   | { type: 'usernameAnnounced'; username: string }
   | { type: 'usernameAnnouncementFailed'; username: string; reason: string }
   | { type: 'chainTipChanged'; height: number; hash: string }
+  | { type: 'usernameClaimResult'; username: string; queued: boolean }
   | { type: 'ledgerSubmissionRejected'; reason: string }
   | {
       type: 'usernameOwnerResolved'
@@ -739,50 +740,33 @@ export function queryLedgerUsernameOwner(username: string, timeoutMs = 10_000): 
   })
 }
 
-/**
- * Signs `username` with this device's identity, anchored to this node's
- * current chain tip, and broadcasts the claim to the ledger's mempool.
- *
- * Unlike `announceUsername`'s DHT-based predecessor, this does **not**
- * mean the name is confirmed yet — nobody has necessarily mined it into a
- * block. There is no "accepted into the mempool" event to wait for (only
- * an explicit `ledgerSubmissionRejected` on failure), so this resolves
- * once `timeoutMs` passes with no rejection — treat the resolved promise
- * as "submitted, not yet confirmed," and watch `chainTipChanged` /
- * `queryLedgerUsernameOwner` afterward to see whether/when it actually
- * lands. Callers should `queryLedgerUsernameOwner` first and treat a
- * `found` result from a different key as taken — this call itself
- * doesn't check.
- */
+// Acknowledgement means the local node accepted the transaction. Only
+// a subsequent owner lookup can confirm that a block included it.
 export async function submitLedgerUsernameClaim(username: string, timeoutMs = 10_000): Promise<void> {
   const account = fingerprint()
-  return queryLedgerChainTip().then(
-    (tip) =>
-      new Promise<void>((resolve, reject) => {
-        if (fingerprint() !== account) throw new Error('Аккаунт изменился')
-        const transactionBytes = NativeCryptoCore.ledgerBuildUsernameClaim(
-          username,
-          tip.height,
-          hexToBytes(tip.hash),
-          randomNonce(8)
-        )
-
-        const timer = setTimeout(() => {
-          unsubscribe()
-          resolve()
-        }, timeoutMs)
-
-        const unsubscribe = listenForLedgerReply((event) => {
-          if (event.type === 'ledgerSubmissionRejected') {
-            clearTimeout(timer)
-            unsubscribe()
-            reject(new Error(event.reason))
-          }
-        })
-
-        NativeCryptoCore.p2pSubmitUsernameClaim(transactionBytes)
-      })
-  )
+  const tip = await queryLedgerChainTip(timeoutMs)
+  if (fingerprint() !== account) throw new Error('Аккаунт изменился')
+  const bytes = NativeCryptoCore.ledgerBuildUsernameClaim(username, tip.height, hexToBytes(tip.hash), randomNonce(8))
+  return new Promise<void>((resolve, reject) => {
+    const unsubscribe = listenForLedgerReply(event => {
+      if (event.type !== 'usernameClaimResult' || event.username !== username) return
+      clearTimeout(timer)
+      unsubscribe()
+      if (event.queued) resolve()
+      else reject(new Error('Реестр изменился. Проверьте имя и повторите заявку.'))
+    })
+    const timer = setTimeout(() => {
+      unsubscribe()
+      reject(new Error('Узел не подтвердил получение заявки. Проверьте раздел «Сеть».'))
+    }, timeoutMs)
+    try {
+      NativeCryptoCore.p2pSubmitUsernameClaim(bytes)
+    } catch (e) {
+      clearTimeout(timer)
+      unsubscribe()
+      reject(e)
+    }
+  })
 }
 
 /**

@@ -194,10 +194,12 @@ pub enum P2pEvent {
     /// the app cares about.
     ChainTipChanged { height: u64, hash: String },
 
-    /// `Command::SubmitUsernameClaim` or `Command::SubmitMinedBlock`
+    /// `Command::SubmitMinedBlock`
     /// failed local validation (e.g. the username's already claimed, or
     /// the block's proof-of-work doesn't check out) — never broadcast.
     LedgerSubmissionRejected { reason: String },
+    /// Acknowledges only local validation, not ownership or propagation.
+    UsernameClaimResult { username: String, queued: bool },
 
     /// `Command::QueryUsernameOwner` found a current owner in this node's
     /// local materialized ledger state.

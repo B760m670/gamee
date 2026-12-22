@@ -554,6 +554,8 @@ type StampedMailboxDeposit = (mailbox::MailboxDeposit, Option<FirstHopReceipt>);
 
 #[derive(Default)]
 struct Pending {
+    // The local account may submit before any ledger peer subscribes.
+    latest_claim: Option<Hash32>,
     internet: internet::Discovery,
     resolve_peer: HashMap<QueryId, PeerId>,
     resolve_for_dial: HashMap<QueryId, PeerId>,
@@ -695,10 +697,11 @@ fn spawn_mining_attempt(
         if selected.len() >= MAX_TXS_PER_BLOCK {
             break;
         }
-        if !usernames_in_candidate.insert(tx.username.clone()) {
-            continue; // a second mempool tx racing for the same name this attempt already took
-        }
-        if chain_store.is_valid_candidate_transaction(tx, height) {
+        // A stale anchor must not consume this name's slot before a
+        // replacement claim against the current chain is considered.
+        if chain_store.is_valid_candidate_transaction(tx, height)
+            && usernames_in_candidate.insert(tx.username.clone())
+        {
             selected.push(tx.clone());
         }
     }
@@ -1083,6 +1086,12 @@ fn handle_command(
         }
         Command::FindInternetUsername { username } => {
             if pending.internet.enabled {
+                // Already connected SpiritChat nodes can supply missing blocks
+                // without waiting for public provider discovery or learning the query.
+                let peers: Vec<_> = pending.ledger_peers.iter().copied().take(3).collect();
+                for peer in peers {
+                    request_chain_sync(swarm, pending, peer);
+                }
                 pending.internet.find_name(swarm, &username, events);
             }
         }
@@ -1292,11 +1301,21 @@ fn handle_command(
         }
 
         Command::SubmitUsernameClaim { transaction } => {
-            if let Err(err) = transaction.verify_self_contained() {
-                let _ = events.send(P2pEvent::LedgerSubmissionRejected { reason: err.to_string() });
+            let username = transaction.username.clone();
+            if !chain_store.is_valid_candidate_transaction(&transaction, chain_store.tip_height() + 1) {
+                let _ = events.send(P2pEvent::UsernameClaimResult { username, queued: false });
                 return;
             }
-            mempool.insert(transaction.id(), transaction.clone());
+            let id = transaction.id();
+            if let Some(old) = pending.latest_claim.replace(id) {
+                if old != id && mempool.get(&old).is_some_and(|tx| tx.username == username) {
+                    mempool.remove(&old);
+                }
+            }
+            if mempool.insert(id, transaction.clone()).is_none() {
+                mining.restart_if_active(chain_store, mempool);
+            }
+            let _ = events.send(P2pEvent::UsernameClaimResult { username, queued: true });
             if let Ok(bytes) = bincode::serialize(&transaction) {
                 let _ = swarm.behaviour_mut().ledger_gossip.publish(ledger::txs_topic(), bytes);
             }
@@ -1567,6 +1586,17 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::LedgerGossip(gossip_event)) => {
+            if let gossipsub::Event::Subscribed { topic, .. } = &gossip_event {
+                if *topic == ledger::txs_topic().hash() {
+                    if let Some(tx) = pending.latest_claim.as_ref().and_then(|id| mempool.get(id)) {
+                        if chain_store.is_valid_candidate_transaction(tx, chain_store.tip_height() + 1) {
+                            if let Ok(bytes) = bincode::serialize(tx) {
+                                let _ = swarm.behaviour_mut().ledger_gossip.publish(ledger::txs_topic(), bytes);
+                            }
+                        }
+                    }
+                }
+            }
             handle_ledger_gossip_event(swarm, chain_store, mempool, mining, known_mix_routing_keys, events, gossip_event);
         }
 
@@ -2452,8 +2482,7 @@ fn handle_ledger_gossip_event(
         }
     } else if message.topic == ledger::txs_topic().hash() {
         if let Ok(transaction) = bincode::deserialize::<Transaction>(&message.data) {
-            if transaction.verify_self_contained().is_ok() {
-                mempool.insert(transaction.id(), transaction);
+            if transaction.verify_self_contained().is_ok() && mempool.insert(transaction.id(), transaction).is_none() {
                 // A newly arrived claim might be includable in the block
                 // this node is already grinding on — restart so it isn't
                 // stuck waiting for the *next* attempt to notice it.

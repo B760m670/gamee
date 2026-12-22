@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useProfileStore } from '../store/profile'
 import { Avatar } from './Avatar'
 import { usePeerAvatarStore, requestPeerAvatar } from '../store/peerAvatars'
 
@@ -16,9 +17,8 @@ interface Props {
 export function PeerAvatar({ peerId, size = 40, username }: Props) {
   const localPath = usePeerAvatarStore(s => s.localPaths[peerId])
 
-  useEffect(() => {
-    requestPeerAvatar(peerId)
-  }, [peerId])
+  const account = useProfileStore(s => s.fingerprint)
+  useEffect(() => requestPeerAvatar(peerId), [account, peerId])
 
   return <Avatar uri={localPath ?? null} size={size} username={username} />
 }

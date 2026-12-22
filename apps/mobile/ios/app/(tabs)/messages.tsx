@@ -230,9 +230,9 @@ export default function ChatsScreen() {
         ) : rawResults.length === 0 ? (
           <View style={s.hint}>
             <Ionicons name="search" size={40} color="#27272a" />
-            <Text style={s.hintText}>В локальном реестре пока нет @{term}</Text>
+            <Text style={s.hintText}>{checking ? `Ищем @${term} и обновляем реестр…` : `Имя @${term} пока не подтверждено на этом устройстве`}</Text>
             <Text style={s.hintSubtext}>
-              {hasSynced ? 'Проверьте написание имени или попросите ссылку на контакт.' : 'Синхронизация с узлом SpiritChat ещё не подтверждена.'}
+              {checking ? 'Результат появится здесь автоматически.' : hasSynced ? 'Свежая регистрация может появиться после следующей синхронизации.' : 'Синхронизация с узлом SpiritChat ещё не завершена.'}
             </Text>
             {discoverable ? (
               <>
