@@ -1,5 +1,6 @@
 """Fresh AVD only. Test a real Android replacement and the online update screen."""
 import pathlib
+import secrets
 import re
 import subprocess
 import sys
@@ -29,8 +30,8 @@ def click(node):
     adb('shell', 'input', 'tap', (x+x2)//2, (y+y2)//2)
 
 
-def read(label, tap=False, before=False):
-    for attempt in range(14):
+def read(label, tap=False, before=False, attempts=14):
+    for attempt in range(attempts):
         time.sleep(1)
         try:
             adb('shell', 'rm', '-f', DUMP)
@@ -58,7 +59,7 @@ def read(label, tap=False, before=False):
                 return tree
         if label == 'Создать аккаунт' and attempt in (3, 8):
             launch()
-        if label in ('Я записал', 'Продолжить', 'Обновления') and attempt > 0:
+        if label in ('Я записал', 'Продолжить', 'Обновления', 'Имя пользователя') and attempt > 0:
             adb('shell', 'input', 'swipe', 500, 1400, 500, 500, 400)
     raise RuntimeError('Missing expected control ' + label)
 
@@ -69,12 +70,68 @@ def fingerprint(before=False):
     return re.search(r'\b\d{4} \d{4} \d{4}\b', ET.tostring(tree, encoding='unicode'))[0]
 
 
+def type_name(name):
+    # Allow React Native to render keyboard and validation changes while typing.
+    time.sleep(1)
+    for char in name:
+        adb('shell', 'input', 'text', char)
+        time.sleep(0.13)
+    tree = read(name)
+    if not any(n.get('class') == 'android.widget.EditText' and n.get('text') == name
+               for n in tree.iter('node')):
+        raise RuntimeError('Unexpected username input')
+
+
+def check_pending_claim():
+    # Keep the temporary name off the public network. The only miner
+    # available to this fresh account is the emulator itself.
+    adb('shell', 'am', 'force-stop', APP)
+    adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
+    adb('shell', 'svc', 'wifi', 'disable')
+    if adb('shell', 'settings', 'get', 'global', 'airplane_mode_on').strip() != b'1':
+        raise RuntimeError('Expected an offline emulator')
+    adb('shell', 'dumpsys', 'battery', 'unplug')
+    adb('shell', 'dumpsys', 'battery', 'set', 'status', '3')
+    launch()
+    read('Настройки', True)
+    read('Изм.', True)
+    read('Имя пользователя', True)
+    read('username', True)
+    name = 'avd' + secrets.token_hex(5)
+    type_name(name)
+    read('Имя свободно в локальном реестре')
+    read('Готово', True)
+    read('Узел принял заявку')
+    read('Закрыть', True)
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    read('Настройки', True)
+    read('Изм.', True)
+    read('Имя пользователя', True)
+    read('Узел принял заявку')
+    print('Pending username survived closing the screen and restarting', flush=True)
+    adb('shell', 'dumpsys', 'battery', 'set', 'ac', '1')
+    adb('shell', 'dumpsys', 'battery', 'set', 'status', '2')
+    read('Имя подтверждено в текущей цепочке', attempts=50)
+    read('Готово', True)
+    read('@' + name)
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    read('имя или ссылка', True)
+    type_name(name)
+    read('принадлежит вашему активному аккаунту')
+    print('OK local owner, persisted profile and exact username search', flush=True)
+
+
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():
     raise RuntimeError('Only run on an empty emulator')
 adb('shell', 'svc', 'power', 'stayon', 'true')
 adb('shell', 'settings', 'put', 'system', 'screen_off_timeout', '600000')
 adb('install', '--no-incremental', 'before.apk')
 try:
+    # Keep the new ledger at genesis until we explicitly allow mining.
+    adb('shell', 'dumpsys', 'battery', 'unplug')
+    adb('shell', 'dumpsys', 'battery', 'set', 'status', '3')
     time.sleep(8)
     launch()
     read('Создать аккаунт', True, before=True)
@@ -82,6 +139,15 @@ try:
     read('Продолжить', True, before=True)
     read('Чаты', before=True)
     original = fingerprint(before=True)
+    # 108.8 and newer can fetch the full signed update within SpiritChat.
+    # Leave the OS package replacement to adb so the test stays unattended.
+    code = int(re.search(rb'versionCode=(\d+)', adb('shell', 'dumpsys', 'package', APP))[1])
+    if code >= 108008:
+        read('Обновления', True)
+        read('Скачать обновление', True)
+        read('Файл проверен', attempts=75)
+        read('Установить')
+        print('Previous app downloaded and verified the signed replacement', flush=True)
     adb('install', '--no-incremental', '-r', 'after.apk')
     launch()
     read('Чаты')
@@ -93,7 +159,11 @@ try:
     read('Установлена последняя версия')
     read('Проверить ещё раз', True)
     read('Установлена последняя версия')
-    print('OK public channel and explicit recheck')
+    print('OK public channel and explicit recheck', flush=True)
+    read('Закрыть', True)
+    check_pending_claim()
 finally:
     adb('shell', 'rm', '-f', DUMP)
     adb('uninstall', APP)
+    adb('shell', 'dumpsys', 'battery', 'reset')
+    adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable')
