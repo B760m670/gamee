@@ -70,18 +70,56 @@ def prepare(source, expected, keys, output):
         print(target, data['sha256'])
 
 
-def publish(apk, run_id, release_id):
-    data = manifest(apk)
-    code = data['versionCode']
+def verify_run(run_id, code):
     run = api('actions/runs/' + str(run_id))
     require(run['head_branch'] == BRANCH and run['path'] == '.github/workflows/android-preview.yml'
             and run['conclusion'] == 'success' and run['run_number'] + 108000 == code, 'Unexpected or untested run')
+
+
+def stage(source, apk, run_id):
+    """Send only the public APK delta to GitHub for the publication workflow."""
+    data = manifest(apk)
+    verify_run(run_id, data['versionCode'])
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        for subdir, file in [('a', source), ('b', apk)]:
+            (root / subdir).mkdir()
+            shutil.copyfile(file, root / subdir / 'SpiritChat.apk')
+        result = subprocess.run(['git', 'diff', '--no-index', '--binary', 'a/SpiritChat.apk', 'b/SpiritChat.apk'],
+                                cwd=root, stdout=subprocess.PIPE)
+        require(result.returncode == 1 and b'GIT binary patch' in result.stdout, 'Cannot prepare APK transfer')
+        patch = result.stdout
+        subprocess.run(['git', 'apply', '-p2', '--binary', '--include=SpiritChat.apk', '-'],
+                       input=patch, cwd=root / 'a', check=True)
+        require(digest(root / 'a' / 'SpiritChat.apk') == data['sha256'], 'APK transfer mismatch')
+        blob = subprocess.check_output(['git', 'hash-object', '--stdin'], input=patch).decode().strip()
+        payload = json.dumps(dict(content=patch.decode('ascii'), encoding='utf-8')).encode()
+        response = subprocess.check_output(['gh', 'api', f'repos/{REPO}/git/blobs', '-X', 'POST', '--input', '-'],
+                                           input=payload)
+        require(json.loads(response)['sha'] == blob, 'Uploaded blob mismatch')
+    spec = dict(run=run_id, original=digest(source), signed=data['sha256'], blob=blob)
+    channel = Path(__file__).with_name('channel.json')
+    channel.write_text(json.dumps(spec, indent=2) + '\n')
+    print('Review and commit', channel)
+
+
+def publish(apk, run_id, release_id):
+    data = manifest(apk)
+    code = data['versionCode']
+    verify_run(run_id, code)
     path = 'releases/' + str(release_id)
     release = api(path)
     require(release['tag_name'] == TAG and release['prerelease'], 'Wrong release channel')
 
     def assets():
-        return {x['name']: x for x in api(path + '/assets?per_page=100')}
+        entries = {}
+        page = 1
+        while True:
+            items = api(path + f'/assets?per_page=100&page={page}')
+            entries.update({x['name']: x for x in items})
+            if len(items) < 100:
+                return entries
+            page += 1
 
     old = assets().get('update.json')
     if old:
@@ -130,10 +168,14 @@ if __name__ == '__main__':
     build.add_argument('expected', help='SHA-256 recorded by the trusted preview job')
     build.add_argument('keys', type=Path)
     build.add_argument('output', type=Path)
+    draft = modes.add_parser('stage')
+    draft.add_argument('source', type=Path)
+    draft.add_argument('apk', type=Path)
+    draft.add_argument('run_id', type=int)
     send = modes.add_parser('publish')
     send.add_argument('apk', type=Path)
     send.add_argument('run_id', type=int)
     send.add_argument('release_id', type=int)
     args = vars(parser.parse_args())
-    fn = prepare if args.pop('mode') == 'prepare' else publish
+    fn = {'prepare': prepare, 'stage': stage, 'publish': publish}[args.pop('mode')]
     fn(**args)
