@@ -13,6 +13,7 @@ import {
   addChatEventListener,
 } from '../modules/spiritchat-crypto-core'
 import { useProfileStore, handleRecoveryBackupEvent } from '../store/profile'
+import { watchUsername } from '../store/usernameClaim'
 import { useChatStore } from '../store/chat'
 import { useGroupStore } from '../store/groups'
 import { useContactsStore } from '../store/contacts'
@@ -74,6 +75,7 @@ export default function RootLayout() {
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
   const username = useProfileStore(s => s.username)
+  useEffect(() => watchUsername(fingerprint), [fingerprint, peerId])
   useEffect(() => {
     if (!fingerprint || !peerId) return
     try {

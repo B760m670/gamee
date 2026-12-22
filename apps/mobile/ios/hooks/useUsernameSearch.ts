@@ -60,28 +60,29 @@ export function useUsernameSearch(query: string) {
           : []
         setAnswer({ ...scope, results, error: null })
       } catch {
-        if (!cancelled) setAnswer({ ...scope, results: [], error: 'Не удалось проверить локальный реестр имён' })
+        if (!cancelled) setAnswer(prev => prev?.account === fingerprint && prev.name === normalized && prev.results.length
+          ? prev : { ...scope, results: [], error: 'Не удалось проверить локальный реестр имён' })
       } finally {
         busy = false
         if (!cancelled && queued) schedule()
       }
     }
 
-    function schedule() {
+    function schedule(delay = 0) {
       queued = true
       if (busy) return
       busy = true
       timer = setTimeout(() => {
         queued = false
         void read()
-      }, 350)
+      }, delay)
     }
-    schedule()
+    schedule(200)
     const unsubscribe = useNetworkStore.subscribe((next, prev) => {
       const current = next.accounts[fingerprint]
       const previous = prev.accounts[fingerprint]
       if (current?.chainHash !== previous?.chainHash || current?.syncedAt !== previous?.syncedAt ||
-          (current?.search !== previous?.search && current?.search?.stage === 'resolved' && current.search.username === normalized)) schedule()
+          (current?.search !== previous?.search && current?.search?.username === normalized && ['resolved', 'unconfirmed', 'missing', 'unreachable'].includes(current.search.stage))) schedule()
     })
 
     return () => {

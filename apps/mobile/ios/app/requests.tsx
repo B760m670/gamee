@@ -36,9 +36,17 @@ export default function RequestsScreen() {
     [conversations, contacts],
   )
 
-  function accept(peerId: string) {
-    acceptRequest(peerId)
-    router.push({ pathname: '/chat/[userId]', params: { userId: peerId } })
+  async function accept(peerId: string) {
+    const account = useChatStore.getState().myFingerprint
+    try {
+      await acceptRequest(peerId)
+      const current = useChatStore.getState()
+      if (current.myFingerprint === account && current.conversations[peerId]?.accepted) {
+        router.replace({ pathname: '/chat/[userId]', params: { userId: peerId } })
+      }
+    } catch {
+      Alert.alert('Не удалось сохранить решение', 'Попробуйте ещё раз.')
+    }
   }
 
   function decline(peerId: string, name: string) {
@@ -97,7 +105,7 @@ export default function RequestsScreen() {
           const name = item.peerUsername ? `@${item.peerUsername}` : item.peerFingerprint
           return (
             <View style={s.row}>
-              <Pressable style={s.rowMain} onPress={() => accept(item.peerId)}>
+              <Pressable style={s.rowMain} onPress={() => router.replace({ pathname: '/chat/[userId]', params: { userId: item.peerId } })}>
                 <PeerAvatar peerId={item.peerId} size={44} username={item.peerUsername ?? undefined} />
                 <View style={s.rowText}>
                   <Text style={s.rowTitle} numberOfLines={1}>{name}</Text>

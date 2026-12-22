@@ -305,11 +305,16 @@ final class P2pSession {
     case .singleUseBlobsExhausted(let id):
       return ["type": "singleUseBlobsExhausted", "id": id.hexEncoded]
     case .blobFetched(let peerId, let id, let bytes):
-      // Cache to disk here rather than shipping the raw bytes across the
-      // JS bridge a second time — JS only ever needs a file path to hand
-      // to <Image>, never the bytes themselves.
       let idHex = id.hexEncoded
-      let url = (try? BlobStore.save(bytes, idHex: idHex)) ?? BlobStore.path(for: idHex)
+      // Fixed keys are per peer. Never cache two peers' pointers at the same path.
+      if id == Data("spiritchat-avatar-pointer-v1".utf8), bytes.count <= 64,
+         let pointer = String(data: bytes, encoding: .ascii) {
+        return ["type": "blobFetched", "peerId": peerId, "id": idHex, "avatarPointer": pointer, "localPath": ""]
+      }
+      guard id.count == 32, blobContentId(bytes: bytes) == id,
+            let url = try? BlobStore.save(bytes, idHex: idHex) else {
+        return ["type": "blobFetchFailed", "peerId": peerId, "id": idHex, "reason": "Invalid or unwritable blob"]
+      }
       return ["type": "blobFetched", "peerId": peerId, "id": idHex, "localPath": url.absoluteString]
     case .blobFetchFailed(let peerId, let id, let reason):
       return ["type": "blobFetchFailed", "peerId": peerId, "id": id.hexEncoded, "reason": reason]
@@ -376,6 +381,8 @@ final class P2pSession {
       return ["type": "usernameAnnouncementFailed", "username": username, "reason": reason]
     case .chainTipChanged(let height, let hash):
       return ["type": "chainTipChanged", "height": height, "hash": hash]
+    case .usernameClaimResult(let username, let queued):
+      return ["type": "usernameClaimResult", "username": username, "queued": queued]
     case .ledgerSubmissionRejected(let reason):
       return ["type": "ledgerSubmissionRejected", "reason": reason]
     case .usernameOwnerResolved(let username, let ownerPublicKey, let claimedAtHeight):

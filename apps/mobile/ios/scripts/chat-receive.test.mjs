@@ -14,11 +14,13 @@ const receive = (at, text) => ({ ...peer, type: 'messageReceived', selfFingerpri
 async function chat() {
   const values = new Map()
   const storage = {
+    multiGet: async keys => keys.map(k => [k, values.get(k) ?? null]),
     getItem: async k => values.get(k) ?? null,
     setItem: async (k, v) => values.set(k, v),
     removeItem: async k => values.delete(k),
   }
   const modules = {
+    './contacts': { useContactsStore: { getState: () => ({ contacts: {} }) } },
     '@react-native-async-storage/async-storage': { default: storage },
     '../modules/spiritchat-crypto-core': { chatSendMessage: () => 'out1' },
   }
@@ -82,4 +84,132 @@ test('a delivery status received after relaunch is available before opening the 
   state().handleChatEvent({ type: 'messageSent', selfFingerprint: 'bob', peerId: 'alice', localId: 'out1', transport: 'direct' })
   await state().openConversation(peer)
   assert.equal(state().messages.alice[0].status, 'peerAccepted')
+})
+
+test('preview is read-only, consent survives an old index, inactive delivery and restart, delete revokes it', async () => {
+  const { state, values } = await chat()
+  state().handleChatEvent(receive(1, 'one'))
+  await state().openConversation(peer)
+  await state().sendMessage('alice', 'not allowed')
+  await state().sendMedia('alice', 'file://local', 'image/png', null, null)
+  assert.equal(state().messages.alice.length, 1)
+  assert.notEqual(state().conversations.alice.accepted, true)
+  const old = values.get('chat.bob.conversations')
+  await state().acceptRequest('alice')
+  await state().loadForFingerprint('other')
+  values.set('chat.bob.conversations', old)
+  state().handleChatEvent({ ...receive(2, 'other'), selfFingerprint: 'other' })
+  assert.notEqual(state().conversations.alice.accepted, true)
+  state().handleChatEvent(receive(2, 'two'))
+  state().reset()
+  await state().loadForFingerprint('bob')
+  await state().openConversation(peer)
+  assert.equal(state().conversations.alice.accepted, true)
+  assert.deepEqual(state().messages.alice.map(m => m.text), ['one', 'two'])
+  await state().deleteChat('alice')
+  state().handleChatEvent(receive(3, 'three'))
+  state().reset()
+  await state().loadForFingerprint('bob')
+  assert.notEqual(state().conversations.alice.accepted, true)
+})
+
+function loadStore(name, native, mocks = {}) {
+  const code = ts.transpileModule(readFileSync(new URL('../store/' + name + '.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText
+  const out = {}
+  const modules = { '../modules/spiritchat-crypto-core': native, ...mocks }
+  new Function('require', 'exports', code)(k => modules[k] ?? require(k), out)
+  return out
+}
+
+test('avatar retries on connection and keeps two simultaneous pointers separate', () => {
+  const fetches = []
+  const { requestPeerAvatar, handlePeerAvatarEvent: emit, usePeerAvatarStore } = loadStore('peerAvatars', {
+    p2pFetchBlob: (...args) => fetches.push(args),
+    p2pResolveAvatarPointer() {},
+  })
+  const a = requestPeerAvatar('a')
+  const b = requestPeerAvatar('b')
+  try {
+    const id = fetches[0][1]
+    emit({ type: 'blobFetchFailed', peerId: 'a', id })
+    emit({ type: 'peerConnected', peerId: 'a' })
+    assert.deepEqual(fetches[2], ['a', id])
+    emit({ type: 'blobFetched', peerId: 'a', id, avatarPointer: '../bad' })
+    assert.equal(fetches.length, 3)
+    for (const peerId of ['a', 'b']) {
+      emit({ type: 'blobFetched', peerId, id, avatarPointer: peerId.repeat(64) })
+      assert.deepEqual(fetches.at(-1), [peerId, peerId.repeat(64)])
+    }
+    emit({ type: 'blobFetched', peerId: 'a', id: 'b'.repeat(64), localPath: 'wrong' })
+    assert.deepEqual(usePeerAvatarStore.getState().localPaths, {})
+    for (const peerId of ['b', 'a']) {
+      emit({ type: 'blobFetched', peerId, id: peerId.repeat(64), localPath: peerId + '.jpg' })
+    }
+    assert.deepEqual(usePeerAvatarStore.getState().localPaths, { a: 'a.jpg', b: 'b.jpg' })
+  } finally { a(); b() }
+  emit({ type: 'peerConnected', peerId: 'b' })
+  assert.equal(fetches.length, 5)
+})
+
+test('queued names survive restart, stay account scoped and require an owner and actual confirmations', async () => {
+  const values = new Map()
+  const profile = {
+    fingerprint: 'bob', publicKey: 'key', username: null,
+    persistUsername: async name => { profile.username = name },
+  }
+  let emit, owner, height = 0, submissions = 0, reads = 0
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const tip = () => ({ type: 'chainTipChanged', hash: String(height), height })
+  const claim = loadStore('usernameClaim', {
+    LEDGER_CONFIRMATION_DEPTH: 6,
+    fingerprint: () => profile.fingerprint,
+    hasIdentity: () => true,
+    addP2pEventListener: fn => { emit = fn; return () => { emit = null } },
+    submitLedgerUsernameClaim: async () => { submissions++ },
+    queryLedgerUsernameOwner: async () => {
+      if (++reads > 20) throw new Error('recursive query')
+      return owner ?? { status: 'not_found' }
+    },
+    queryLedgerChainTip: async () => { emit(tip()); return tip() },
+  }, {
+    './profile': { useProfileStore: { getState: () => profile } },
+    '../utils/username': { validateUsername: () => null },
+    '@react-native-async-storage/async-storage': { default: {
+      getItem: async k => values.get(k) ?? null,
+      setItem: async (k, v) => values.set(k, v),
+      removeItem: async k => values.delete(k),
+    } },
+  })
+  const status = () => claim.useUsernameClaim.getState().status
+  let stop = claim.watchUsername('bob')
+  try {
+    await flush()
+    await claim.beginClaim('android')
+    await flush()
+    assert.equal(status().kind, 'pending')
+    assert.equal(profile.username, null)
+    stop()
+    stop = claim.watchUsername(profile.fingerprint = 'other')
+    await flush()
+    assert.equal(status().kind, 'idle')
+    stop()
+    stop = claim.watchUsername(profile.fingerprint = 'bob')
+    await flush()
+    assert.equal(submissions, 2)
+    assert.equal(status().kind, 'pending')
+    owner = { status: 'found', ownerPublicKeyBase64: 'key', claimedAtHeight: 1 }
+    height = 1
+    emit(tip())
+    await flush()
+    assert.equal(profile.username, 'android')
+    assert.deepEqual(status(), { kind: 'confirming', depth: 1 })
+    height = 6
+    emit(tip())
+    await flush()
+    assert.equal(status().kind, 'confirmed')
+    assert.equal(values.size, 0)
+    assert.ok(reads < 8)
+  } finally { stop() }
 })

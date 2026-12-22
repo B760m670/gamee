@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform,
+  View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, Alert,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from 'expo-glass-effect'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useProfileStore } from '../../store/profile'
+import { beginClaim, dismissClaim, stopTracking, useUsernameClaim, type ClaimStatus as SubmitStatus } from '../../store/usernameClaim'
 import { validateUsername } from '../../utils/username'
 import {
   queryLedgerUsernameOwner,
-  submitLedgerUsernameClaim,
-  queryLedgerChainTip,
-  addP2pEventListener,
   LEDGER_CONFIRMATION_DEPTH,
 } from '../../modules/spiritchat-crypto-core'
 
@@ -30,33 +28,21 @@ type CheckStatus =
   | { kind: 'invalid'; message: string }
   | { kind: 'error'; message: string }
 
-// The claim's own lifecycle after submission — a block's worth of
-// probabilistic finality (see the project's ledger design) means this can't
-// resolve instantly, so the screen stays open and shows real progress
-// instead of an optimistic instant `router.back()`.
-type SubmitStatus =
-  | { kind: 'idle' }
-  | { kind: 'submitting' }
-  | { kind: 'pending' }
-  | { kind: 'confirming'; depth: number }
-  | { kind: 'confirmed' }
-  | { kind: 'rejected'; reason: string }
-
 export default function UsernameScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
-  const { username: savedUsername, publicKey, persistUsername } = useProfileStore(s => ({
-    username:        s.username,
-    publicKey:        s.publicKey,
-    persistUsername: s.persistUsername,
-  }))
+  const savedUsername = useProfileStore(s => s.username)
+  const publicKey = useProfileStore(s => s.publicKey)
+  const persistUsername = useProfileStore(s => s.persistUsername)
+  const submit = useUsernameClaim(s => s.status)
+  const claimName = useUsernameClaim(s => s.name)
+  useEffect(() => () => dismissClaim(), [])
 
   const [text, setText]     = useState(savedUsername ?? '')
   const [check, setCheck]   = useState<CheckStatus>({ kind: 'idle' })
-  const [submit, setSubmit] = useState<SubmitStatus>({ kind: 'idle' })
   const checkToken = useRef(0)
 
-  const normalized = text.trim().toLowerCase()
+  const normalized = text.trim().toLowerCase().replace(/^@/, '')
 
   // Checks whether the typed name is available — paused once a submission
   // is in flight, since editing the input is hidden then anyway.
@@ -97,53 +83,6 @@ export default function UsernameScreen() {
     return () => clearTimeout(timer)
   }, [text, savedUsername, publicKey, submit.kind])
 
-  // Once a claim is submitted, tracks it toward confirmation: checks
-  // immediately, then again on every chain tip change, until it's either
-  // confirmed, lost to a competing claim, or this screen unmounts (the
-  // claim itself keeps going either way — this is only local UI state).
-  useEffect(() => {
-    if (submit.kind !== 'pending' && submit.kind !== 'confirming') return
-    let cancelled = false
-
-    const check = async () => {
-      try {
-        const owner = await queryLedgerUsernameOwner(normalized)
-        if (cancelled || owner.status !== 'found') return
-        if (owner.ownerPublicKeyBase64 !== publicKey) {
-          // Clear any locally saved copy too: the chain is the authority on
-          // who holds a name, and a profile still showing it would be
-          // claiming something untrue.
-          if (savedUsername === normalized) await persistUsername('')
-          setSubmit({ kind: 'rejected', reason: 'Кто-то другой закрепил это имя раньше' })
-          return
-        }
-        // On-chain and ours: now it is genuinely this account's name, so
-        // the profile can show it. Done at first sight rather than at full
-        // confirmation depth, because the user may well close this screen
-        // before then and the effect stops with it — and if a reorg later
-        // hands the name to someone else, the branch above catches that on
-        // the next tip change.
-        await persistUsername(normalized)
-        const tip = await queryLedgerChainTip()
-        if (cancelled) return
-        const depth = tip.height - owner.claimedAtHeight + 1
-        setSubmit(depth >= LEDGER_CONFIRMATION_DEPTH ? { kind: 'confirmed' } : { kind: 'confirming', depth })
-      } catch {
-        // A transient query failure isn't a rejection — just wait for the
-        // next tip change to try again.
-      }
-    }
-
-    check()
-    const unsubscribe = addP2pEventListener((event) => {
-      if (event.type === 'chainTipChanged') check()
-    })
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [submit.kind, normalized, publicKey])
-
   const editing = submit.kind === 'idle'
   const resubmit = normalized === savedUsername && check.kind === 'available' && check.name === normalized
   const canSave = editing && (resubmit || (normalized !== (savedUsername ?? '') &&
@@ -165,19 +104,7 @@ export default function UsernameScreen() {
       return
     }
 
-    setSubmit({ kind: 'submitting' })
-    try {
-      await submitLedgerUsernameClaim(normalized)
-      // Deliberately *not* saved to the profile here. Submitting a claim
-      // puts it in the mempool; it becomes this account's name only once a
-      // block carries it, which may be minutes away and may never happen
-      // (nobody is obliged to mine). Saving it now made the profile show a
-      // name the chain had never heard of — and the claim screen say it was
-      // still waiting at the same time.
-      setSubmit({ kind: 'pending' })
-    } catch (e) {
-      setSubmit({ kind: 'rejected', reason: e instanceof Error ? e.message : 'Не удалось отправить заявку' })
-    }
+    await beginClaim(normalized)
   }
 
   return (
@@ -246,7 +173,7 @@ export default function UsernameScreen() {
             ) : null}
           </>
         ) : (
-          <SubmitProgress username={normalized} status={submit} onRetry={() => setSubmit({ kind: 'idle' })} onDone={() => router.back()} />
+          <SubmitProgress username={claimName} status={submit} onRetry={() => { setText(claimName); dismissClaim() }} onDone={() => router.back()} />
         )}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -287,17 +214,17 @@ function SubmitProgress({
       {status.kind === 'submitting' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>Отправляем заявку в сеть…</Text>
+          <Text style={s.progressHint}>Передаём заявку вашему узлу…</Text>
         </>
       ) : status.kind === 'pending' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>Заявка в сети — ждём, пока кто-то из участников её замайнит</Text>
+          <Text style={s.progressHint}>Узел принял заявку. Ждём блок с вашим именем. Для создания блоков оставьте SpiritChat открытым на зарядке. Можно закрыть этот экран, заявка сохранена.</Text>
         </>
       ) : status.kind === 'confirming' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>{`Подтверждений: ${status.depth} из ${LEDGER_CONFIRMATION_DEPTH}`}</Text>
+          <Text style={s.progressHint}>{`Имя появилось в вашем реестре. Подтверждений ${status.depth} из ${LEDGER_CONFIRMATION_DEPTH}. Можно закрыть этот экран.`}</Text>
         </>
       ) : status.kind === 'confirmed' ? (
         <>
@@ -315,6 +242,19 @@ function SubmitProgress({
             <Text style={s.doneText}>Попробовать снова</Text>
           </Pressable>
         </>
+      )}
+      {status.kind === 'pending' && (
+        <Pressable onPress={() => Alert.alert('Выбрать другое имя?', 'Перестанем отслеживать эту заявку. Уже отправленная заявка всё ещё может попасть в реестр.', [
+          { text: 'Отмена', style: 'cancel' },
+          { text: 'Выбрать другое', onPress: () => stopTracking().catch(() => Alert.alert('Не удалось сохранить решение')) },
+        ])}>
+          <Text style={s.clearText}>Выбрать другое имя</Text>
+        </Pressable>
+      )}
+      {(status.kind === 'pending' || status.kind === 'confirming') && (
+        <Pressable style={s.doneBtn} onPress={onDone}>
+          <Text style={s.doneText}>Закрыть</Text>
+        </Pressable>
       )}
     </View>
   )

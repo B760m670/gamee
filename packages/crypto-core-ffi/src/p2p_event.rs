@@ -46,6 +46,8 @@ pub enum FfiP2pEvent {
     UsernameAnnouncementFailed { username: String, reason: String },
     ChainTipChanged { height: u64, hash: String },
     LedgerSubmissionRejected { reason: String },
+    /// Acknowledges only local validation, not ownership or propagation.
+    UsernameClaimResult { username: String, queued: bool },
     UsernameOwnerResolved { username: String, owner_public_key: Vec<u8>, claimed_at_height: u64 },
     UsernameOwnerNotFound { username: String },
     ChainSyncCompleted { peer_id: String, height: u64 },
@@ -139,6 +141,7 @@ impl From<P2pEvent> for FfiP2pEvent {
                 Self::UsernameAnnouncementFailed { username, reason }
             }
             P2pEvent::ChainTipChanged { height, hash } => Self::ChainTipChanged { height, hash },
+            P2pEvent::UsernameClaimResult { username, queued } => Self::UsernameClaimResult { username, queued },
             P2pEvent::LedgerSubmissionRejected { reason } => Self::LedgerSubmissionRejected { reason },
             P2pEvent::UsernameOwnerResolved { username, owner_public_key, claimed_at_height } => {
                 Self::UsernameOwnerResolved { username, owner_public_key, claimed_at_height }

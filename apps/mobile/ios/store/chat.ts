@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useContactsStore } from './contacts'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { chatSendMessage, chatSendMedia, VOICE_MIME, type ChatEvent } from '../modules/spiritchat-crypto-core'
 
@@ -63,6 +64,7 @@ export function mediaLabel(mime: string): string {
 }
 
 const conversationsKey = (myFingerprint: string) => `chat.${myFingerprint}.conversations`
+const acceptanceKey = (account: string, peer: string) => `chat.${account}.accepted.${peer}`
 const messagesKey = (myFingerprint: string, peerId: string) => `chat.${myFingerprint}.messages.${peerId}`
 
 interface ChatState {
@@ -118,11 +120,11 @@ interface ChatState {
 }
 
 async function persistConversations(myFingerprint: string, conversations: Record<string, Conversation>) {
-  await AsyncStorage.setItem(conversationsKey(myFingerprint), JSON.stringify(Object.values(conversations)))
+  await enqueueBackgroundWrite(myFingerprint, () => AsyncStorage.setItem(conversationsKey(myFingerprint), JSON.stringify(Object.values(conversations))))
 }
 
 async function persistMessages(myFingerprint: string, peerId: string, messages: ChatMessage[]) {
-  await AsyncStorage.setItem(messagesKey(myFingerprint, peerId), JSON.stringify(messages))
+  await enqueueBackgroundWrite(myFingerprint, () => AsyncStorage.setItem(messagesKey(myFingerprint, peerId), JSON.stringify(messages)))
 }
 
 // --- Inactive-account routing --------------------------------------------
@@ -143,7 +145,9 @@ const backgroundWrites: Record<string, Promise<void>> = {}
 let accountLoad = 0
 function enqueueBackgroundWrite(fingerprint: string, op: () => Promise<void>) {
   const prev = backgroundWrites[fingerprint] ?? Promise.resolve()
-  backgroundWrites[fingerprint] = prev.then(op).catch(() => {})
+  const next = prev.then(op)
+  backgroundWrites[fingerprint] = next.catch(() => {})
+  return next
 }
 
 async function appendIncomingForInactive(
@@ -153,7 +157,7 @@ async function appendIncomingForInactive(
   const at = event.at * 1000
   const rawMessages = await AsyncStorage.getItem(messagesKey(fingerprint, event.peerId))
   const list: ChatMessage[] = rawMessages ? JSON.parse(rawMessages) : []
-  list.push({ localId: `in-${event.peerId}-${event.at}`, outgoing: false, text: event.plaintext, at, status: 'sent' })
+  list.push({ localId: `in-${event.peerId}-${event.at}-${list.length}`, outgoing: false, text: event.plaintext, at, status: 'sent' })
   await AsyncStorage.setItem(messagesKey(fingerprint, event.peerId), JSON.stringify(list))
 
   const rawConversations = await AsyncStorage.getItem(conversationsKey(fingerprint))
@@ -198,6 +202,13 @@ async function updateStatusForInactive(
   await AsyncStorage.setItem(key, JSON.stringify(next))
 }
 
+function waitingForConsent(state: ChatState, peerId: string) {
+  const c = state.conversations[peerId]
+  if (!c || c.accepted) return false
+  const contacts = useContactsStore.getState()
+  return contacts.myFingerprint !== state.myFingerprint || !contacts.contacts[peerId]
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
   myFingerprint: '',
   conversations: {},
@@ -213,15 +224,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (get().myFingerprint === myFingerprint) return
     // A native event for this slot can land while its index is being read.
     // Re-read if a background append raced that read.
-    let raw: string | null
+    let list: Conversation[]
     let pending: Promise<void> | undefined
     do {
       pending = backgroundWrites[myFingerprint]
       if (pending) await pending
-      raw = await AsyncStorage.getItem(conversationsKey(myFingerprint))
+      const raw = await AsyncStorage.getItem(conversationsKey(myFingerprint))
+      list = raw ? JSON.parse(raw) : []
+      // A late preview/index write must never revoke explicit consent.
+      const pendingChats = list.filter(c => !c.accepted)
+      if (pendingChats.length) {
+        const markers = new Map(await AsyncStorage.multiGet(pendingChats.map(c => acceptanceKey(myFingerprint, c.peerId))))
+        for (const c of pendingChats) {
+          if (markers.get(acceptanceKey(myFingerprint, c.peerId)) === '1') c.accepted = true
+        }
+      }
       if (accountLoad !== token) return
     } while (pending !== backgroundWrites[myFingerprint])
-    const list: Conversation[] = raw ? JSON.parse(raw) : []
     const byPeerId = Object.fromEntries(list.map(c => [c.peerId, c]))
     set({ myFingerprint, conversations: byPeerId, activePeers: {}, messages: {} })
   },
@@ -267,7 +286,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const trimmed = text.trim()
     if (!trimmed) return
     const peer = get().activePeers[peerId] ?? get().conversations[peerId]
-    if (!peer) return
+    if (!peer || waitingForConsent(get(), peerId)) return
 
     const localId = chatSendMessage(peerId, peer.peerPublicKeyBase64, trimmed)
     const at = Date.now()
@@ -295,7 +314,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   sendMedia: async (peerId, fileUri, mime, filename, durationMs) => {
     const peer = get().activePeers[peerId] ?? get().conversations[peerId]
-    if (!peer) return
+    if (!peer || waitingForConsent(get(), peerId)) return
 
     const localId = chatSendMedia(peerId, peer.peerPublicKeyBase64, fileUri, mime, filename, durationMs)
     const at = Date.now()
@@ -325,6 +344,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set(state => ({ messages: { ...state.messages, [peerId]: next } }))
     await persistMessages(myFingerprint, peerId, next)
 
+    if (get().myFingerprint !== myFingerprint || get().messages[peerId] !== next) return
     // Keep the conversation preview honest if the deleted message was the
     // latest one.
     const conversation = get().conversations[peerId]
@@ -345,9 +365,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const myFingerprint = get().myFingerprint
     const conversation = get().conversations[peerId]
     if (!myFingerprint || !conversation || conversation.accepted) return
+    await enqueueBackgroundWrite(myFingerprint, () => AsyncStorage.setItem(acceptanceKey(myFingerprint, peerId), '1'))
+    if (get().myFingerprint !== myFingerprint || !get().conversations[peerId]) return
     const nextConversations = {
       ...get().conversations,
-      [peerId]: { ...conversation, accepted: true },
+      [peerId]: { ...get().conversations[peerId], accepted: true },
     }
     set({ conversations: nextConversations })
     await persistConversations(myFingerprint, nextConversations)
@@ -367,7 +389,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
     await Promise.all([
       persistConversations(myFingerprint, nextConversations),
-      AsyncStorage.removeItem(messagesKey(myFingerprint, peerId)),
+      enqueueBackgroundWrite(myFingerprint, async () => {
+        await AsyncStorage.removeItem(acceptanceKey(myFingerprint, peerId))
+        await AsyncStorage.removeItem(messagesKey(myFingerprint, peerId))
+      }),
     ])
   },
 
@@ -468,7 +493,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         peerUsername: known?.peerUsername ?? null,
       }
       const at = event.at * 1000
-      const message: ChatMessage = { localId: `in-${event.peerId}-${event.at}`, outgoing: false, text: event.plaintext, at, status: 'sent' }
+      const message: ChatMessage = { localId: `in-${event.peerId}-${event.at}-${get().messages[event.peerId]?.length ?? 0}`, outgoing: false, text: event.plaintext, at, status: 'sent' }
 
       const nextMessages = [...(get().messages[event.peerId] ?? []), message]
       const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, accepted: get().conversations[event.peerId]?.accepted, lastMessageText: event.plaintext, lastMessageAt: at } }
