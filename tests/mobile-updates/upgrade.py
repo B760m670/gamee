@@ -59,7 +59,7 @@ def read(label, tap=False, before=False, attempts=14):
                 return tree
         if label == 'Создать аккаунт' and attempt in (3, 8):
             launch()
-        if label in ('Я записал', 'Продолжить', 'Обновления', 'Имя пользователя') and attempt > 0:
+        if label in ('Я записал', 'Продолжить', 'Обновления', 'Имя пользователя', 'Добавить и открыть чат') and attempt > 0:
             adb('shell', 'input', 'swipe', 500, 1400, 500, 500, 400)
     raise RuntimeError('Missing expected control ' + label)
 
@@ -123,6 +123,86 @@ def check_pending_claim():
     print('OK local owner, persisted profile and exact username search', flush=True)
 
 
+def choose_fixture():
+    # API 35's system photo picker. A fresh emulator has only our one image.
+    seen = set()
+    for _ in range(12):
+        time.sleep(1)
+        try:
+            adb('shell', 'rm', '-f', DUMP)
+            adb('shell', 'uiautomator', 'dump', DUMP)
+            tree = ET.fromstring(adb('exec-out', 'cat', DUMP))
+        except (ET.ParseError, subprocess.CalledProcessError):
+            continue
+        if dismiss_stalled_launcher(tree, adb):
+            continue
+        for node in tree.iter('node'):
+            package = node.get('package', '')
+            rid = node.get('resource-id', '')
+            seen.add(package + '/' + rid)
+            if 'providers.media' not in package and 'photopicker' not in package:
+                continue
+            if (rid.endswith(('/icon_thumbnail', '/image_thumbnail')) or
+                    re.search(r'(Photo|Image) (taken|from|on) ', node.get('content-desc', ''), re.I)):
+                click(node)
+                return
+    raise RuntimeError('Missing image in system picker ' + str(sorted(seen)))
+
+
+def check_photo():
+    # Stay offline and use a disposable recipient so the fixture never leaves
+    # the emulator. The sender must retain the photo even before delivery.
+    if adb('shell', 'settings', 'get', 'global', 'airplane_mode_on').strip() != b'1':
+        raise RuntimeError('Expected an offline emulator')
+    fixture = '/sdcard/Pictures/spiritchat-fixture.png'
+    folder = '/sdcard/Pictures/SpiritChat'
+    adb('shell', 'mkdir', '-p', folder)
+    adb('push', ROOT / 'apps/mobile/ios/assets/icon.png', fixture)
+    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + fixture)
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    read('имя или ссылка', True)
+    pub = subprocess.check_output(['node', '-e',
+        "console.log(require('node:crypto').generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x)"
+    ], text=True).strip()
+    time.sleep(1)
+    adb('shell', 'input', 'text', 'spiritchat://contact/v1/' + pub)
+    adb('shell', 'input', 'keyevent', 'BACK')
+    read('Посмотреть контакт', True)
+    read('Добавить и открыть чат', True)
+    tree = read('Сообщение')
+    editor = next(n for n in tree.iter('node') if n.get('class') == 'android.widget.EditText')
+    # The + button is immediately to the left of the composer.
+    left, top, _, bottom = map(int, re.findall(r'\d+', editor.get('bounds')))
+    adb('shell', 'input', 'tap', left * 2 // 5, (top + bottom) // 2)
+    choose_fixture()
+    read('Открыть фото')
+    time.sleep(2)
+    adb('shell', 'rm', '-f', fixture)
+    adb('shell', 'am', 'force-stop', APP)
+    # Exercise the same cache eviction that used to break old attachments.
+    adb('shell', 'pm', 'clear', '--cache-only', APP)
+    launch()
+    read('Фото', True)
+    read('Открыть фото', True)
+    read('В Файлы')
+    if adb('shell', 'ls', folder).strip():
+        raise RuntimeError('The gallery must stay empty until a user requests export')
+    read('В галерею', True)
+    read('Сохранено в галерею')
+    name = adb('shell', 'ls', folder).decode().strip()
+    if not re.fullmatch(r'SpiritChat-[0-9A-Fa-f-]+\.jpg', name):
+        raise RuntimeError('Expected one saved photo')
+    path = folder + '/' + name
+    data = adb('exec-out', 'cat', path)
+    if not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
+        raise RuntimeError('Expected complete JPEG')
+    print('OK photo survives cache eviction and exports to gallery', len(data), flush=True)
+    adb('shell', 'input', 'keyevent', 'BACK')
+    read('Сообщение')
+    adb('shell', 'rm', '-f', path)
+
+
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():
     raise RuntimeError('Only run on an empty emulator')
 adb('shell', 'svc', 'power', 'stayon', 'true')
@@ -162,6 +242,7 @@ try:
     print('OK public channel and explicit recheck', flush=True)
     read('Закрыть', True)
     check_pending_claim()
+    check_photo()
 finally:
     adb('shell', 'rm', '-f', DUMP)
     adb('uninstall', APP)
