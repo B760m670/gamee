@@ -85,8 +85,16 @@ fun main() = runBlocking {
     a.waitFor("messageSent", queued)
     println("OK offline queue, restored ratchet and delivery permission")
     val bytes = ByteArray(170000) { it.toByte() }
-    val media = a.engine.media.frame(bytes, "image/jpeg", "media.jpg", null)
-    a.engine.send(b.peer, b.publicKey, media)
+    val sent = a.engine.media.send(bytes, "image/jpeg", "../media.jpg", null) {
+      a.engine.send(b.peer, b.publicKey, it)
+    }
+    val archive = File(URI(sent["localPath"] as String))
+    check(archive.parentFile == a.directory && archive.extension == "jpg")
+    check(sent["totalSize"] == bytes.size && archive.readBytes().contentEquals(bytes))
+    check(runCatching {
+      a.engine.media.send(bytes, "video/mp4", null, 1200) { error("send failed") }
+    }.isFailure)
+    check(a.directory.listFiles()!!.none { it.extension == "mp4" })
     val result = b.waitFor("mediaReceived")
     check(File(URI(result["localPath"] as String)).readBytes().contentEquals(bytes))
     println("OK encrypted multichunk media")
@@ -97,7 +105,14 @@ fun main() = runBlocking {
     b.waitFor("groupMessageReceived", "проверка")
     b.engine.sendGroup(group, "принято".toByteArray())
     a.waitFor("groupMessageReceived", "принято")
-    println("OK MLS invitation and bidirectional encrypted group messages")
+    val voice = b.engine.media.send(bytes, "audio/mp4", null, 1234) { b.engine.sendGroup(group, it) }
+    val audio = a.waitFor("mediaReceived", group)
+    for (item in listOf(voice, audio)) {
+      val file = File(URI(item["localPath"] as String))
+      check(file.extension == "m4a" && file.readBytes().contentEquals(bytes))
+    }
+    check(archive.readBytes().contentEquals(bytes))
+    println("OK MLS invitation, bidirectional encrypted group messages and media on both devices")
     b.engine.setStance(a.peer, "blocked")
     val blocked = a.engine.send(b.peer, b.publicKey, "blocked".toByteArray())
     a.waitFor("messageSent", blocked)

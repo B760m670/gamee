@@ -19,16 +19,24 @@ async function chat() {
     setItem: async (k, v) => values.set(k, v),
     removeItem: async k => values.delete(k),
   }
+  const removed = []
+  const archive = () => ({ localId: 'sent-id', localPath: 'file:///chat/archive.jpg', totalSize: 42 })
   const modules = {
     './contacts': { useContactsStore: { getState: () => ({ contacts: {} }) } },
     '@react-native-async-storage/async-storage': { default: storage },
-    '../modules/spiritchat-crypto-core': { chatSendMessage: () => 'out1' },
+    '../modules/spiritchat-crypto-core': { chatSendMessage: () => 'out1', chatSendMedia: archive,
+      chatSendGroupMedia: archive, chatRemoveMedia: path => removed.push(path) },
   }
   const out = {}
   new Function('require', 'exports', js)(k => modules[k] ?? require(k), out)
   const state = out.useChatStore.getState
   await state().loadForFingerprint('bob')
-  return { state, storage, values }
+  const groups = {}
+  const source = ts.transpileModule(readFileSync(new URL('../store/groups.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText
+  new Function('require', 'exports', source)(k => k === './chat' ? out : modules[k] ?? require(k), groups)
+  return { state, storage, values, removed, group: groups.useGroupStore.getState }
 }
 
 test('first message appears under requests without scanning a code. Replies preserve acceptance', async () => {
@@ -39,7 +47,7 @@ test('first message appears under requests without scanning a code. Replies pres
   await state().acceptRequest('alice')
   state().handleChatEvent(receive(2, 'two'))
   assert.equal(state().conversations.alice.accepted, true)
-  state().handleChatEvent({ ...receive(3, ''), type: 'mediaReceived', mime: 'image/png' })
+  state().handleChatEvent({ ...receive(3, ''), type: 'mediaReceived', localPath: 'file:///chat/a.png', mime: 'image/png' })
   assert.equal(state().conversations.alice.accepted, true)
 })
 
@@ -212,4 +220,57 @@ test('queued names survive restart, stay account scoped and require an owner and
     assert.equal(values.size, 0)
     assert.ok(reads < 8)
   } finally { stop() }
+})
+
+const attachment = (name, groupId = null) => ({
+  ...receive(21, ''), type: 'mediaReceived', localPath: 'file:///chat/' + name,
+  mime: 'video/mp4', totalSize: 42, durationMs: 1200, filename: null, groupId,
+})
+
+test('sent media uses the durable copy and deletion only removes that copy', async () => {
+  const { state, removed } = await chat()
+  await state().openConversation(peer)
+  await state().sendMedia('alice', 'file:///cache/input.jpg', 'image/jpeg', null, null)
+  state().reset()
+  await state().loadForFingerprint('bob')
+  await state().openConversation(peer)
+  const [message] = state().messages.alice
+  assert.equal(message.media.localPath, 'file:///chat/archive.jpg')
+  assert.equal(message.media.totalSize, 42)
+  await state().deleteMessage('alice', message.localId)
+  assert.deepEqual(removed, ['file:///chat/archive.jpg'])
+})
+
+test('media received by another account survives switching without leaking into direct chats', async () => {
+  const { state, group } = await chat()
+  await state().loadForFingerprint('other')
+  await group().loadForFingerprint('other', 'other-peer')
+  for (const event of [attachment('1.mp4'), attachment('2.mp4'), attachment('3.mp4', 'team')]) {
+    state().handleChatEvent(event)
+    group().handleChatEvent(event)
+  }
+  assert.deepEqual(state().conversations, {})
+  assert.deepEqual(group().messages, {})
+  await state().loadForFingerprint('bob')
+  await state().openConversation(peer)
+  const list = state().messages.alice
+  assert.deepEqual(list.map(m => m.media.localPath), ['file:///chat/1.mp4', 'file:///chat/2.mp4'])
+  assert.notEqual(list[0].localId, list[1].localId)
+  await group().loadForFingerprint('bob', 'bob-peer')
+  assert.equal((await group().openGroup('team'))[0].media.localPath, 'file:///chat/3.mp4')
+})
+
+test('an unopened group retains earlier sent media when a new attachment arrives', async () => {
+  const { group } = await chat()
+  await group().loadForFingerprint('bob', 'bob-peer')
+  await group().openGroup('team')
+  group().sendMedia('team', 'file:///cache/picked.jpg', 'image/jpeg', null, null)
+  group().reset()
+  await group().loadForFingerprint('bob', 'bob-peer')
+  group().handleChatEvent(attachment('new.mp4', 'team'))
+  await group().openGroup('team')
+  group().reset()
+  await group().loadForFingerprint('bob', 'bob-peer')
+  const history = await group().openGroup('team')
+  assert.deepEqual(history.map(m => m.media.localPath), ['file:///chat/archive.jpg', 'file:///chat/new.mp4'])
 })

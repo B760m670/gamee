@@ -17,11 +17,9 @@ export interface PickedMedia {
  * and send attachments identically. Photos are downscaled/re-encoded so a
  * single image doesn't explode into hundreds of 64 KiB encrypted blobs.
  */
-export function useMediaAttach(onPicked: (media: PickedMedia) => void) {
+export function useMediaAttach(onPicked: (media: PickedMedia) => void | Promise<void>) {
   return useCallback(async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
-      if (!perm.granted) return
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         quality: 1,
@@ -31,7 +29,7 @@ export function useMediaAttach(onPicked: (media: PickedMedia) => void) {
       const asset = res.assets[0]
 
       if (asset.type === 'video') {
-        onPicked({
+        await onPicked({
           fileUri: asset.uri,
           mime: asset.mimeType ?? 'video/mp4',
           filename: asset.fileName ?? null,
@@ -46,7 +44,7 @@ export function useMediaAttach(onPicked: (media: PickedMedia) => void) {
         .resize({ width: Math.min(asset.width || 1600, 1600) })
         .renderAsync()
       const out = await ref.saveAsync({ compress: 0.8, format: SaveFormat.JPEG })
-      onPicked({ fileUri: out.uri, mime: 'image/jpeg', filename: asset.fileName ?? null, durationMs: null })
+      await onPicked({ fileUri: out.uri, mime: 'image/jpeg', filename: asset.fileName ?? null, durationMs: null })
     } catch (e) {
       Alert.alert('Не удалось прикрепить файл', String(e))
     }

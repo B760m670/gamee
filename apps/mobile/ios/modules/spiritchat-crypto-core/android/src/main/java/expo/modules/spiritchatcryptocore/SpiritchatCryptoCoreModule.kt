@@ -14,6 +14,7 @@ class SpiritchatCryptoCoreModule : Module() {
   private val context get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
   private val secrets by lazy { SecretStore(context) }
   private val sessions by lazy { AndroidSessions(context, secrets) { name, data -> sendEvent(name, data) } }
+  private val mediaFiles by lazy { ChatMediaFiles(context) }
   private val voice by lazy { VoiceNotes(context) }
   private val active get() = checkNotNull(sessions.active()) { sessions.error() ?: "Узел не запущен" }
   private val node get() = active.node
@@ -138,15 +139,24 @@ class SpiritchatCryptoCoreModule : Module() {
     Function("chatSendMessage") { peer: String, key: String, text: String ->
       chat.send(peer, key.contactKey(), text.toByteArray())
     }
+    Function("chatMediaPath") { path: String -> mediaFiles.resolve(path)?.localUri() }
+    Function("chatRemoveMedia") { path: String ->
+      mediaFiles.resolve(path, allowCache = false)?.delete()
+      Unit
+    }
+    AsyncFunction("chatSaveMedia") { path: String, mime: String, gallery: Boolean, promise: Promise ->
+      mediaFiles.save(appContext.currentActivity, path, mime, gallery, promise)
+    }
+    OnActivityResult { _, (code, result, data) -> mediaFiles.result(code, result, data?.data) }
     Function("chatSendMedia") { peer: String, key: String, uri: String, mime: String, name: String?, ms: Int? ->
       val engine = chat
-      engine.send(peer, key.contactKey(), engine.media.frame(readFile(uri), mime, name, ms))
+      engine.media.send(readFile(uri), mime, name, ms) { engine.send(peer, key.contactKey(), it) }
     }
     Function("chatCreateGroup") { name: String, members: List<String> -> chat.createGroup(name, members) }
     Function("chatSendGroupMessage") { id: String, text: String -> chat.sendGroup(id, text.toByteArray()) }
     Function("chatSendGroupMedia") { id: String, uri: String, mime: String, name: String?, ms: Int? ->
       val engine = chat
-      engine.sendGroup(id, engine.media.frame(readFile(uri), mime, name, ms))
+      engine.media.send(readFile(uri), mime, name, ms) { engine.sendGroup(id, it) }
     }
     Function("chatAddGroupMember") { id: String, peer: String -> chat.member(id, peer, true) }
     Function("chatRemoveGroupMember") { id: String, peer: String -> chat.member(id, peer, false) }

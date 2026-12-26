@@ -20,6 +20,34 @@ internal class MediaTransfer(
   )
   private val downloads = mutableListOf<Download>()
 
+  private fun extension(mime: String) = when (mime) {
+    "image/jpeg" -> "jpg"
+    "image/png" -> "png"
+    "image/gif" -> "gif"
+    "audio/aac", "audio/mp4", "audio/m4a" -> "m4a"
+    "audio/opus", "audio/ogg" -> "opus"
+    "video/mp4" -> "mp4"
+    "video/quicktime" -> "mov"
+    "video/webm" -> "webm"
+    "video/x-m4v" -> "m4v"
+    "image/webp" -> "webp"
+    "image/heic" -> "heic"
+    "audio/mpeg" -> "mp3"
+    else -> "bin"
+  }
+
+  fun send(bytes: ByteArray, mime: String, name: String?, ms: Int?, enqueue: (ByteArray) -> String): Payload {
+    val file = File(directory, UUID.randomUUID().toString() + "." + extension(mime))
+    try {
+      file.writeBytes(bytes)
+      val id = enqueue(frame(bytes, mime, name, ms))
+      return mapOf("localId" to id, "localPath" to file.localUri(), "totalSize" to bytes.size)
+    } catch (e: Exception) {
+      file.delete()
+      throw e
+    }
+  }
+
   fun frame(bytes: ByteArray, mime: String, filename: String?, ms: Int?): ByteArray {
     val key = mediaGenerateKey()
     val count = maxOf(1, (bytes.size + size - 1) / size)
@@ -76,16 +104,7 @@ internal class MediaTransfer(
         }
         if (download.pending.isNotEmpty()) continue
         downloads.remove(download)
-        val extension = when (m.mime) {
-          "image/jpeg" -> "jpg"
-          "image/png" -> "png"
-          "image/gif" -> "gif"
-          "audio/aac", "audio/mp4", "audio/m4a" -> "m4a"
-          "audio/opus", "audio/ogg" -> "opus"
-          "video/mp4" -> "mp4"
-          "video/quicktime" -> "mov"
-          else -> "bin"
-        }
+        val extension = extension(m.mime)
         val file = File(directory, download.file.nameWithoutExtension + "." + extension)
         check(download.file.renameTo(file))
         emit(event("mediaReceived", "peerId" to peer, "groupId" to download.group,

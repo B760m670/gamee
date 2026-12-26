@@ -73,7 +73,7 @@ export default function ChatScreen() {
   }
 
   function handleSendVoice(fileUri: string, durationMs: number) {
-    sendVoice(peerId, fileUri, durationMs)
+    sendVoice(peerId, fileUri, durationMs).catch(() => Alert.alert('Не удалось отправить запись', 'Проверьте свободное место и повторите попытку.'))
   }
 
   const handleAttach = useMediaAttach(m =>

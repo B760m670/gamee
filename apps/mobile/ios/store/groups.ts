@@ -10,7 +10,7 @@ import {
   type ChatEvent,
 } from '../modules/spiritchat-crypto-core'
 import type { ChatMessage } from './chat'
-import { mediaLabel } from './chat'
+import { mediaLabel, receivedMedia } from './chat'
 
 /**
  * A group message reuses `ChatMessage`'s exact shape (so `MessageBubble`
@@ -63,7 +63,7 @@ async function persistGroups(myFingerprint: string, groups: Record<string, Group
 }
 
 async function persistGroupMessages(myFingerprint: string, groupId: string, messages: GroupMessage[]) {
-  await AsyncStorage.setItem(groupMessagesKey(myFingerprint, groupId), JSON.stringify(messages))
+  await enqueueBackgroundWrite(myFingerprint, () => AsyncStorage.setItem(groupMessagesKey(myFingerprint, groupId), JSON.stringify(messages)))
 }
 
 // Serializes read-modify-write cycles per fingerprint for events arriving
@@ -73,6 +73,7 @@ const backgroundWrites: Record<string, Promise<void>> = {}
 function enqueueBackgroundWrite(fingerprint: string, op: () => Promise<void>) {
   const prev = backgroundWrites[fingerprint] ?? Promise.resolve()
   backgroundWrites[fingerprint] = prev.then(op).catch(() => {})
+  return backgroundWrites[fingerprint]
 }
 
 async function applyGroupEventForInactive(fingerprint: string, event: ChatEvent) {
@@ -86,19 +87,11 @@ async function applyGroupEventForInactive(fingerprint: string, event: ChatEvent)
     return
   }
 
-  if (event.type === 'groupMessageReceived') {
-    const key = groupMessagesKey(fingerprint, event.groupId)
+  if (event.type === 'groupMessageReceived' || (event.type === 'mediaReceived' && event.groupId)) {
+    const key = groupMessagesKey(fingerprint, event.groupId!)
     const raw = await AsyncStorage.getItem(key)
     const list: GroupMessage[] = raw ? JSON.parse(raw) : []
-    const at = event.at * 1000
-    list.push({
-      localId: `in-${event.groupId}-${event.senderPeerId}-${event.at}`,
-      senderPeerId: event.senderPeerId,
-      outgoing: false,
-      text: event.plaintext,
-      at,
-      status: 'sent',
-    })
+    list.push(groupMessage(event))
     await AsyncStorage.setItem(key, JSON.stringify(list))
     return
   }
@@ -114,6 +107,17 @@ async function applyGroupEventForInactive(fingerprint: string, event: ChatEvent)
   }
 }
 
+function groupMessage(event: Extract<ChatEvent, { type: 'groupMessageReceived' | 'mediaReceived' }>): GroupMessage {
+  if (event.type === 'mediaReceived') return { ...receivedMedia(event), senderPeerId: event.peerId }
+  return {
+    localId: `in-${event.groupId}-${event.senderPeerId}-${event.at}`,
+    senderPeerId: event.senderPeerId, outgoing: false, text: event.plaintext,
+    at: event.at * 1000, status: 'sent',
+  }
+}
+
+let accountLoad = 0
+
 export const useGroupStore = create<GroupState>((set, get) => ({
   myFingerprint: '',
   myPeerId: '',
@@ -125,19 +129,35 @@ export const useGroupStore = create<GroupState>((set, get) => ({
   // switch, since a different fingerprint means an entirely different,
   // namespaced set of groups (mirrors store/chat.ts's own loadForFingerprint).
   loadForFingerprint: async (myFingerprint, myPeerId) => {
+    const token = ++accountLoad
     if (get().myFingerprint === myFingerprint) return
-    const raw = await AsyncStorage.getItem(groupsKey(myFingerprint))
+    let raw: string | null
+    let pending: Promise<void> | undefined
+    do {
+      pending = backgroundWrites[myFingerprint]
+      if (pending) await pending
+      raw = await AsyncStorage.getItem(groupsKey(myFingerprint))
+      if (accountLoad !== token) return
+    } while (pending !== backgroundWrites[myFingerprint])
     const list: GroupInfo[] = raw ? JSON.parse(raw) : []
     const byId = Object.fromEntries(list.map(g => [g.groupId, g]))
     set({ myFingerprint, myPeerId, groups: byId, messages: {} })
   },
 
-  reset: () => set({ myFingerprint: '', myPeerId: '', groups: {}, messages: {} }),
+  reset: () => {
+    accountLoad++
+    set({ myFingerprint: '', myPeerId: '', groups: {}, messages: {} })
+  },
 
   openGroup: async (groupId) => {
+    const account = get().myFingerprint
+    await backgroundWrites[account]
+    if (!account || get().myFingerprint !== account) return []
     const existing = get().messages[groupId]
     if (existing) return existing
     const raw = await AsyncStorage.getItem(groupMessagesKey(get().myFingerprint, groupId))
+    if (get().myFingerprint !== account) return []
+    if (get().messages[groupId]) return get().messages[groupId]
     const list: GroupMessage[] = raw ? JSON.parse(raw) : []
     set(state => ({ messages: { ...state.messages, [groupId]: list } }))
     return list
@@ -178,12 +198,12 @@ export const useGroupStore = create<GroupState>((set, get) => ({
   },
 
   sendMedia: (groupId, fileUri, mime, filename, durationMs) => {
-    const localId = chatSendGroupMedia(groupId, fileUri, mime, filename, durationMs)
+    const { localId, localPath, totalSize } = chatSendGroupMedia(groupId, fileUri, mime, filename, durationMs)
     const at = Date.now()
     const message: GroupMessage = {
       localId, senderPeerId: get().myPeerId, outgoing: true,
       text: mediaLabel(mime),
-      media: { localPath: fileUri, mime, filename, durationMs, totalSize: 0 },
+      media: { localPath, mime, filename, durationMs, totalSize },
       at, status: 'sent',
     }
     const myFingerprint = get().myFingerprint
@@ -216,34 +236,32 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       !isGroupMedia
     ) return
 
-    // A group event for an account that isn't on screen (every registered
-    // account's node runs concurrently) — persist into that account's own
-    // namespace, leave the active account's in-memory state alone. Media
-    // is re-fetched when that account is next opened, not persisted here.
     if (event.selfFingerprint && event.selfFingerprint !== myFingerprint) {
-      if (event.type !== 'mediaReceived') {
-        const origin = event.selfFingerprint
-        enqueueBackgroundWrite(origin, () => applyGroupEventForInactive(origin, event))
-      }
+      const origin = event.selfFingerprint
+      enqueueBackgroundWrite(origin, () => applyGroupEventForInactive(origin, event))
       return
     }
-
     if (!myFingerprint) return
 
-    if (event.type === 'mediaReceived' && event.groupId) {
-      const at = event.at
-      const message: GroupMessage = {
-        localId: `media-${event.groupId}-${event.peerId}-${event.at}`,
-        senderPeerId: event.peerId,
-        outgoing: false,
-        text: mediaLabel(event.mime),
-        media: { localPath: event.localPath, mime: event.mime, filename: event.filename, durationMs: event.durationMs, totalSize: event.totalSize },
-        at,
-        status: 'sent',
+    if (event.type === 'mediaReceived' || event.type === 'groupMessageReceived') {
+      const id = event.groupId
+      if (!id) return
+      if (!get().messages[id]) {
+        // Load prior history before appending, even for an unopened group.
+        enqueueBackgroundWrite(myFingerprint, async () => {
+          const raw = await AsyncStorage.getItem(groupMessagesKey(myFingerprint, id))
+          if (get().myFingerprint !== myFingerprint) return applyGroupEventForInactive(myFingerprint, event)
+          if (!get().messages[id]) {
+            const history: GroupMessage[] = raw ? JSON.parse(raw) : []
+            set(state => ({ messages: { ...state.messages, [id]: history } }))
+          }
+          get().handleChatEvent(event)
+        })
+        return
       }
-      const nextMessages = [...(get().messages[event.groupId] ?? []), message]
-      set(state => ({ messages: { ...state.messages, [event.groupId as string]: nextMessages } }))
-      persistGroupMessages(myFingerprint, event.groupId, nextMessages).catch(() => {})
+      const nextMessages = [...get().messages[id], groupMessage(event)]
+      set(state => ({ messages: { ...state.messages, [id]: nextMessages } }))
+      persistGroupMessages(myFingerprint, id, nextMessages).catch(() => {})
       return
     }
 
@@ -252,22 +270,6 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       const nextGroups = { ...get().groups, [event.groupId]: info }
       set({ groups: nextGroups })
       persistGroups(myFingerprint, nextGroups).catch(() => {})
-      return
-    }
-
-    if (event.type === 'groupMessageReceived') {
-      const at = event.at * 1000
-      const message: GroupMessage = {
-        localId: `in-${event.groupId}-${event.senderPeerId}-${event.at}`,
-        senderPeerId: event.senderPeerId,
-        outgoing: false,
-        text: event.plaintext,
-        at,
-        status: 'sent',
-      }
-      const nextMessages = [...(get().messages[event.groupId] ?? []), message]
-      set(state => ({ messages: { ...state.messages, [event.groupId]: nextMessages } }))
-      persistGroupMessages(myFingerprint, event.groupId, nextMessages).catch(() => {})
       return
     }
 

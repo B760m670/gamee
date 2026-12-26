@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { View, Text, FlatList, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
+import { Alert, View, Text, FlatList, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from '../../components/GlassView'
 import { useRouter, useLocalSearchParams } from 'expo-router'
@@ -34,7 +34,7 @@ export default function GroupChatScreen() {
   }
 
   function handleSendVoice(fileUri: string, durationMs: number) {
-    sendVoice(groupId, fileUri, durationMs)
+    try { sendVoice(groupId, fileUri, durationMs) } catch { Alert.alert('Не удалось отправить запись') }
   }
 
   const handleAttach = useMediaAttach(m =>
