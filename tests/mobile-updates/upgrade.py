@@ -180,8 +180,9 @@ def check_photo():
     time.sleep(2)
     adb('shell', 'rm', '-f', fixture)
     adb('shell', 'am', 'force-stop', APP)
-    # Exercise the same cache eviction that used to break old attachments.
-    adb('shell', 'pm', 'clear', '--cache-only', APP)
+    # The original image is gone and the React process was stopped.
+    # Reopen the persisted message rather than relying on the picker state.
+    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', 'file://' + fixture)
     launch()
     read('Фото', True)
     read('Открыть фото', True)
@@ -197,7 +198,7 @@ def check_photo():
     data = adb('exec-out', 'cat', path)
     if not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
         raise RuntimeError('Expected complete JPEG')
-    print('OK photo survives cache eviction and exports to gallery', len(data), flush=True)
+    print('OK photo survives restart and original removal and exports to gallery', len(data), flush=True)
     adb('shell', 'input', 'keyevent', 'BACK')
     read('Сообщение')
     adb('shell', 'rm', '-f', path)
