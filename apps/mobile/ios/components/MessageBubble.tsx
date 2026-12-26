@@ -1,6 +1,8 @@
-import { memo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
 import type { ChatMessage } from '../store/chat'
+import { chatMediaPath } from '../modules/spiritchat-crypto-core'
+import { MediaViewer, SaveAttachment } from './MediaViewer'
 import { VoiceNote } from './VoiceNote'
 import { MediaThumb } from './MediaThumb'
 
@@ -26,7 +28,14 @@ const sendStatusLabel: Record<ChatMessage['status'], string> = {
 }
 
 function MessageBubbleBase({ msg, onLongPress }: Props) {
-  const media = msg.media
+  const [viewing, setViewing] = useState(false)
+  const media = useMemo(() => {
+    if (!msg.media) return null
+    try {
+      const localPath = chatMediaPath(msg.media.localPath)
+      return localPath ? { ...msg.media, localPath } : null
+    } catch { return null }
+  }, [msg.media])
   const isVoice = media && media.mime.startsWith('audio/') && !!media.localPath
   const isThumb = media && (media.mime.startsWith('image/') || media.mime.startsWith('video/')) && !!media.localPath
   return (
@@ -36,13 +45,23 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
           s.bubble, msg.outgoing ? s.bubbleMine : s.bubbleOther,
           isThumb && s.bubbleThumb,
         ]}
+        onPress={isThumb ? () => setViewing(true) : undefined}
+        accessibilityRole={isThumb ? 'button' : undefined}
+        accessibilityLabel={isThumb ? (media.mime.startsWith('video/') ? 'Открыть видео' : 'Открыть фото') : undefined}
         onLongPress={onLongPress ? () => onLongPress(msg) : undefined}
         delayLongPress={350}
       >
-        {isVoice ? (
-          <VoiceNote media={media!} outgoing={msg.outgoing} />
+        {msg.media && !media ? (
+          <Text style={s.text}>Файл больше не доступен на устройстве</Text>
+        ) : isVoice ? (
+          <View style={s.voice}>
+            <VoiceNote media={media} outgoing={msg.outgoing} />
+            <SaveAttachment media={media} />
+          </View>
         ) : isThumb ? (
-          <MediaThumb media={media!} />
+          <MediaThumb media={media} />
+        ) : media ? (
+          <><Text style={s.text}>{msg.text}</Text><SaveAttachment media={media} /></>
         ) : (
           <Text style={s.text}>{msg.text}</Text>
         )}
@@ -54,6 +73,7 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
           <Text style={s.queueReason}>{msg.queueReason}</Text>
         ) : null}
       </Pressable>
+      {viewing && media && <MediaViewer media={media} onClose={() => setViewing(false)} />}
     </View>
   )
 }
@@ -68,6 +88,7 @@ const s = StyleSheet.create({
     maxWidth: '78%', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7,
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 6,
   },
+  voice: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bubbleThumb: { padding: 3, gap: 0 },
   bubbleMine:  { backgroundColor: '#2f7bff', borderBottomRightRadius: 5 },
   bubbleOther: { backgroundColor: '#1c1c1e', borderBottomLeftRadius: 5 },

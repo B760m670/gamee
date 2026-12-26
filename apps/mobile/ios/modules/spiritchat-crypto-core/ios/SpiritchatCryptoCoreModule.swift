@@ -61,6 +61,7 @@ private func removeAccountSlot(_ slot: Int) throws {
 }
 
 public class SpiritchatCryptoCoreModule: Module {
+  private let exporter = ChatFileExporter()
   public func definition() -> ModuleDefinition {
     Name("SpiritchatCryptoCore")
 
@@ -615,37 +616,65 @@ public class SpiritchatCryptoCoreModule: Module {
     Function("chatSendMedia") { (
       peerId: String, peerPublicKeyBase64: String, fileUri: String,
       mime: String, filename: String?, durationMs: Int?
-    ) throws -> String in
+    ) throws -> [String: Any] in
       guard let publicKey = Data(base64Encoded: peerPublicKeyBase64) else {
         throw ChatError.malformedPublicKey(peerPublicKeyBase64)
       }
-      guard let url = URL(string: fileUri), let bytes = try? Data(contentsOf: url) else {
+      guard let url = URL(string: fileUri), url.isFileURL, let bytes = try? Data(contentsOf: url) else {
         throw BlobStoreError.unreadableFile(fileUri)
       }
-      guard let localId = try requireP2pSession().chatManager.sendMediaMessage(
-        peerId: peerId, peerPublicKey: publicKey, mediaData: bytes,
-        mime: mime, filename: filename, durationMs: durationMs.map { UInt32($0) }, thumbnail: nil
-      ) else {
-        throw IdentitySessionError.notYetInitialized
+      let session = try requireP2pSession()
+      return try ChatMediaFiles.send(bytes, slot: session.slot, mime: mime) {
+        guard let localId = try session.chatManager.sendMediaMessage(
+          peerId: peerId, peerPublicKey: publicKey, mediaData: bytes,
+          mime: mime, filename: filename, durationMs: durationMs.map { UInt32($0) }, thumbnail: nil
+        ) else {
+          throw IdentitySessionError.notYetInitialized
+        }
+        return localId
       }
-      return localId
     }
 
     // Sends a media file to a group — same as `chatSendMedia`, fanned out
     // to every member the way `chatSendGroupMessage` already is.
     Function("chatSendGroupMedia") { (
       groupId: String, fileUri: String, mime: String, filename: String?, durationMs: Int?
-    ) throws -> String in
-      guard let url = URL(string: fileUri), let bytes = try? Data(contentsOf: url) else {
+    ) throws -> [String: Any] in
+      guard let url = URL(string: fileUri), url.isFileURL, let bytes = try? Data(contentsOf: url) else {
         throw BlobStoreError.unreadableFile(fileUri)
       }
-      guard let localId = try requireP2pSession().chatManager.sendGroupMediaMessage(
-        groupId: groupId, mediaData: bytes, mime: mime, filename: filename,
-        durationMs: durationMs.map { UInt32($0) }, thumbnail: nil
-      ) else {
-        throw IdentitySessionError.notYetInitialized
+      let session = try requireP2pSession()
+      return try ChatMediaFiles.send(bytes, slot: session.slot, mime: mime) {
+        guard let localId = try session.chatManager.sendGroupMediaMessage(
+          groupId: groupId, mediaData: bytes, mime: mime, filename: filename,
+          durationMs: durationMs.map { UInt32($0) }, thumbnail: nil
+        ) else {
+          throw IdentitySessionError.notYetInitialized
+        }
+        return localId
       }
-      return localId
+    }
+
+    Function("chatMediaPath") { (path: String) -> String? in
+      ChatMediaFiles.resolve(path)?.absoluteString
+    }
+    Function("chatRemoveMedia") { (path: String) in
+      if let file = ChatMediaFiles.resolve(path, includeCache: false) {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+    AsyncFunction("chatSaveMedia") { (path: String, mime: String, gallery: Bool, promise: Promise) in
+      guard let file = ChatMediaFiles.resolve(path) else {
+        promise.reject("E_MISSING", "Файл больше не доступен на устройстве.")
+        return
+      }
+      DispatchQueue.main.async {
+        if gallery && (mime.hasPrefix("image/") || mime.hasPrefix("video/")) {
+          ChatMediaFiles.saveToPhotos(file, video: mime.hasPrefix("video/"), promise: promise)
+        } else {
+          self.exporter.present(file, from: self.appContext?.utilities?.currentViewController(), promise: promise)
+        }
+      }
     }
 
     // --- Voice recording (see VoiceRecorder.swift) ---

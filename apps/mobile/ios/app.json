@@ -20,6 +20,7 @@
       "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryAddUsageDescription": "SpiritChat сохраняет выбранные вами фото и видео из чатов в медиатеку.",
         "NSLocalNetworkUsageDescription": "SpiritChat ищет устройства поблизости и подключается к ним в вашей локальной сети.",
         "NSMicrophoneUsageDescription": "$(PRODUCT_NAME) запрашивает доступ к микрофону для записи голосовых сообщений."
       }
@@ -52,7 +53,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "$(PRODUCT_NAME) запрашивает доступ к фотографиям, чтобы вы могли установить фото профиля."
+          "photosPermission": "$(PRODUCT_NAME) запрашивает доступ к фотографиям, чтобы выбрать вложение или фото профиля."
         }
       ],
       [

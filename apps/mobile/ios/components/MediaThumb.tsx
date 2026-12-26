@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
-import { StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { StyleSheet, View, Text } from 'react-native'
 import { Image } from 'expo-image'
 import { useVideoPlayer, VideoView } from 'expo-video'
 import type { ChatMedia } from '../store/chat'
@@ -14,6 +15,8 @@ const MAX_H = 320
 /** Inline photo bubble, sized to the image's own aspect ratio once loaded. */
 function ImageThumb({ media }: { media: ChatMedia }) {
   const [ratio, setRatio] = useState(1)
+  const [failed, setFailed] = useState(false)
+  if (failed) return <Text style={{ color: '#fff', padding: 28 }}>Открыть фото</Text>
   const width = MAX_W
   const height = Math.min(MAX_H, Math.round(MAX_W / ratio))
   return (
@@ -22,6 +25,7 @@ function ImageThumb({ media }: { media: ChatMedia }) {
       style={[s.media, { width, height }]}
       contentFit="cover"
       transition={150}
+      onError={() => setFailed(true)}
       onLoad={e => {
         const { width: w, height: h } = e.source
         if (w > 0 && h > 0) setRatio(w / h)
@@ -30,18 +34,15 @@ function ImageThumb({ media }: { media: ChatMedia }) {
   )
 }
 
-/** Inline video bubble with native playback controls. */
+// Let the bubble handle both tap and long press, including on Android.
 function VideoThumb({ media }: { media: ChatMedia }) {
-  const player = useVideoPlayer(media.localPath, p => {
-    p.loop = false
-  })
+  const player = useVideoPlayer(media.localPath)
   return (
-    <VideoView
-      player={player}
-      style={[s.media, { width: MAX_W, height: Math.round(MAX_W * 0.66) }]}
-      contentFit="cover"
-      nativeControls
-    />
+    <View pointerEvents="none" style={[s.media, s.video]}>
+      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover"
+        surfaceType="textureView" nativeControls={false} />
+      <Ionicons name="play-circle" size={54} color="#fff" style={s.play} />
+    </View>
   )
 }
 
@@ -58,5 +59,7 @@ function MediaThumbBase({ media }: Props) {
 export const MediaThumb = memo(MediaThumbBase)
 
 const s = StyleSheet.create({
+  video: { width: MAX_W, height: 158, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  play: { borderRadius: 28, backgroundColor: 'rgba(0,0,0,0.4)' },
   media: { borderRadius: 12, backgroundColor: '#000' },
 })

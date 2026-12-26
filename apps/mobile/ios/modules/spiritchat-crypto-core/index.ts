@@ -112,6 +112,9 @@ export type ChatEvent = EventOrigin & (
     }
 )
 
+type SentMedia = { localId: string; localPath: string; totalSize: number }
+type ExportResult = 'gallery' | 'files' | 'cancelled'
+
 type NativeEvents = {
   onP2pEvent(event: P2pEvent): void
   onChatEvent(event: ChatEvent): void
@@ -172,8 +175,11 @@ const NativeCryptoCore = requireNativeModule<
     chatSetConsent(peerId: string, stance: ConsentStance): void
     chatConsentFor(peerId: string): ConsentStance
     chatConsentList(): { peerId: string; stance: Exclude<ConsentStance, 'none'> }[]
-    chatSendMedia(peerId: string, peerPublicKeyBase64: string, fileUri: string, mime: string, filename: string | null, durationMs: number | null): string
-    chatSendGroupMedia(groupId: string, fileUri: string, mime: string, filename: string | null, durationMs: number | null): string
+    chatMediaPath(path: string): string | null
+    chatRemoveMedia(path: string): void
+    chatSaveMedia(path: string, mime: string, gallery: boolean): Promise<ExportResult>
+    chatSendMedia(peerId: string, peerPublicKeyBase64: string, fileUri: string, mime: string, filename: string | null, durationMs: number | null): SentMedia
+    chatSendGroupMedia(groupId: string, fileUri: string, mime: string, filename: string | null, durationMs: number | null): SentMedia
     hasMicrophonePermission(): boolean
     requestMicrophonePermission(): Promise<boolean>
     voiceRecordingStart(): string
@@ -919,6 +925,18 @@ export function chatSendMessage(peerId: string, peerPublicKeyBase64: string, pla
   return NativeCryptoCore.chatSendMessage(peerId, peerPublicKeyBase64, plaintext)
 }
 
+export function chatMediaPath(path: string) {
+  return NativeCryptoCore.chatMediaPath(path)
+}
+
+export function chatRemoveMedia(path: string) {
+  NativeCryptoCore.chatRemoveMedia(path)
+}
+
+export function chatSaveMedia(path: string, mime: string, gallery: boolean) {
+  return NativeCryptoCore.chatSaveMedia(path, mime, gallery)
+}
+
 /**
  * Sends a media file (photo/video/voice) to a 1:1 peer. `fileUri` is a
  * local file on disk (a recorded note, a picked image); it's encrypted
@@ -930,7 +948,7 @@ export function chatSendMessage(peerId: string, peerPublicKeyBase64: string, pla
 export function chatSendMedia(
   peerId: string, peerPublicKeyBase64: string, fileUri: string,
   mime: string, filename: string | null = null, durationMs: number | null = null,
-): string {
+): SentMedia {
   return NativeCryptoCore.chatSendMedia(peerId, peerPublicKeyBase64, fileUri, mime, filename, durationMs)
 }
 
@@ -938,7 +956,7 @@ export function chatSendMedia(
 export function chatSendGroupMedia(
   groupId: string, fileUri: string, mime: string,
   filename: string | null = null, durationMs: number | null = null,
-): string {
+): SentMedia {
   return NativeCryptoCore.chatSendGroupMedia(groupId, fileUri, mime, filename, durationMs)
 }
 

@@ -1328,7 +1328,7 @@ final class ChatManager {
     emit(mediaReceivedEvent(download: download, localPath: url.absoluteString))
   }
 
-  private static func mediaDirectory(slot: Int) -> URL {
+  static func mediaDirectory(slot: Int) -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     let dir = base
       .appendingPathComponent("Chats", isDirectory: true)
@@ -1338,7 +1338,7 @@ final class ChatManager {
     return dir
   }
 
-  private static func fileExtension(forMime mime: String) -> String {
+  static func fileExtension(forMime mime: String) -> String {
     switch mime {
     case "audio/opus", "audio/ogg": return "opus"
     case "audio/mp4", "audio/aac", "audio/m4a": return "m4a"
@@ -1347,6 +1347,11 @@ final class ChatManager {
     case "image/gif": return "gif"
     case "video/mp4": return "mp4"
     case "video/quicktime": return "mov"
+    case "video/x-m4v": return "m4v"
+    case "video/webm": return "webm"
+    case "image/webp": return "webp"
+    case "image/heic": return "heic"
+    case "audio/mpeg": return "mp3"
     default: return "bin"
     }
   }

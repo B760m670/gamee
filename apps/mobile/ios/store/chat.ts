@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useContactsStore } from './contacts'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { chatSendMessage, chatSendMedia, VOICE_MIME, type ChatEvent } from '../modules/spiritchat-crypto-core'
+import { chatSendMessage, chatSendMedia, chatRemoveMedia, VOICE_MIME, type ChatEvent } from '../modules/spiritchat-crypto-core'
 
 /** Attached media on a message (photo/video/voice), once downloaded. */
 export interface ChatMedia {
@@ -150,14 +150,27 @@ function enqueueBackgroundWrite(fingerprint: string, op: () => Promise<void>) {
   return next
 }
 
+export function receivedMedia(event: Extract<ChatEvent, { type: 'mediaReceived' }>): ChatMessage {
+  const { localPath, mime, filename, durationMs, totalSize } = event
+  // Different attachments can finish during the same millisecond.
+  return {
+    localId: `media-${event.peerId}-${event.at}-${localPath.split('/').pop()}`,
+    outgoing: false, text: mediaLabel(mime), at: event.at, status: 'sent',
+    media: { localPath, mime, filename, durationMs, totalSize },
+  }
+}
+
 async function appendIncomingForInactive(
   fingerprint: string,
-  event: Extract<ChatEvent, { type: 'messageReceived' }>,
+  event: Extract<ChatEvent, { type: 'messageReceived' | 'mediaReceived' }>,
 ) {
-  const at = event.at * 1000
   const rawMessages = await AsyncStorage.getItem(messagesKey(fingerprint, event.peerId))
   const list: ChatMessage[] = rawMessages ? JSON.parse(rawMessages) : []
-  list.push({ localId: `in-${event.peerId}-${event.at}-${list.length}`, outgoing: false, text: event.plaintext, at, status: 'sent' })
+  const message: ChatMessage = event.type === 'mediaReceived' ? receivedMedia(event) : {
+    localId: `in-${event.peerId}-${event.at}-${list.length}`,
+    outgoing: false, text: event.plaintext, at: event.at * 1000, status: 'sent',
+  }
+  list.push(message)
   await AsyncStorage.setItem(messagesKey(fingerprint, event.peerId), JSON.stringify(list))
 
   const rawConversations = await AsyncStorage.getItem(conversationsKey(fingerprint))
@@ -165,11 +178,11 @@ async function appendIncomingForInactive(
   const known = conversations.find(c => c.peerId === event.peerId)
   const updated: Conversation = {
     peerId: event.peerId,
-    peerFingerprint: event.peerFingerprint,
-    peerPublicKeyBase64: event.peerPublicKeyBase64,
+    peerFingerprint: event.type === 'messageReceived' ? event.peerFingerprint : known?.peerFingerprint ?? '',
+    peerPublicKeyBase64: event.type === 'messageReceived' ? event.peerPublicKeyBase64 : known?.peerPublicKeyBase64 ?? '',
     peerUsername: known?.peerUsername ?? null,
-    lastMessageText: event.plaintext,
-    lastMessageAt: at,
+    lastMessageText: message.text,
+    lastMessageAt: message.at,
     // Carried over rather than rebuilt: this object replaces the stored one
     // wholesale, so dropping the flag here would quietly demote an already
     // accepted conversation back to a request the next time a message
@@ -316,12 +329,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const peer = get().activePeers[peerId] ?? get().conversations[peerId]
     if (!peer || waitingForConsent(get(), peerId)) return
 
-    const localId = chatSendMedia(peerId, peer.peerPublicKeyBase64, fileUri, mime, filename, durationMs)
+    const { localId, localPath, totalSize } = chatSendMedia(peerId, peer.peerPublicKeyBase64, fileUri, mime, filename, durationMs)
     const at = Date.now()
     const label = mediaLabel(mime)
     const message: ChatMessage = {
       localId, outgoing: true, text: label,
-      media: { localPath: fileUri, mime, filename, durationMs, totalSize: 0 },
+      media: { localPath, mime, filename, durationMs, totalSize },
       at, status: 'sending',
     }
 
@@ -343,6 +356,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const next = list.filter(m => m.localId !== localId)
     set(state => ({ messages: { ...state.messages, [peerId]: next } }))
     await persistMessages(myFingerprint, peerId, next)
+    const removed = list.find(m => m.localId === localId)?.media
+    if (removed) chatRemoveMedia(removed.localPath)
 
     if (get().myFingerprint !== myFingerprint || get().messages[peerId] !== next) return
     // Keep the conversation preview honest if the deleted message was the
@@ -390,8 +405,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     await Promise.all([
       persistConversations(myFingerprint, nextConversations),
       enqueueBackgroundWrite(myFingerprint, async () => {
+        const raw = await AsyncStorage.getItem(messagesKey(myFingerprint, peerId))
         await AsyncStorage.removeItem(acceptanceKey(myFingerprint, peerId))
         await AsyncStorage.removeItem(messagesKey(myFingerprint, peerId))
+        const history: ChatMessage[] = raw ? JSON.parse(raw) : []
+        for (const msg of history) if (msg.media) chatRemoveMedia(msg.media.localPath)
       }),
     ])
   },
@@ -413,19 +431,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       event.type === 'groupMemberRemoved'
     ) return
 
+    if (event.type === 'mediaReceived' && event.groupId) return
+
     // An event from an account that isn't on screen right now (every
     // registered account's node runs concurrently) — persist it into that
     // account's own namespace and leave the active account's in-memory
     // state alone.
     if (event.selfFingerprint && event.selfFingerprint !== myFingerprint) {
       const origin = event.selfFingerprint
-      if (event.type === 'messageReceived') {
+      if (event.type === 'messageReceived' || event.type === 'mediaReceived') {
         enqueueBackgroundWrite(origin, () => appendIncomingForInactive(origin, event))
       } else if (event.type === 'messageSent' || event.type === 'messageFailed') {
         enqueueBackgroundWrite(origin, () => updateStatusForInactive(origin, event))
       }
-      // Media for an inactive account is re-fetched when it's next opened;
-      // nothing to persist here in this first cut.
       return
     }
 
@@ -433,13 +451,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     // An unopened conversation can already have a long history on disk.
     // Load it before appending or applying an outbox acknowledgement.
-    if (event.type === 'mediaReceived' && event.groupId) return
     const id = event.peerId
     if (get().conversations[id] && !get().messages[id]) {
       enqueueBackgroundWrite(myFingerprint, async () => {
         const raw = await AsyncStorage.getItem(messagesKey(myFingerprint, id))
         if (get().myFingerprint !== myFingerprint) {
-          if (event.type === 'messageReceived') await appendIncomingForInactive(myFingerprint, event)
+          if (event.type === 'messageReceived' || event.type === 'mediaReceived') await appendIncomingForInactive(myFingerprint, event)
           else if (event.type === 'messageSent' || event.type === 'messageFailed') await updateStatusForInactive(myFingerprint, event)
           return
         }
@@ -463,15 +480,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         peerPublicKeyBase64: known?.peerPublicKeyBase64 ?? '',
         peerUsername: known?.peerUsername ?? null,
       }
-      const label = mediaLabel(event.mime)
-      const message: ChatMessage = {
-        localId: `media-${event.peerId}-${event.at}`,
-        outgoing: false,
-        text: label,
-        media: { localPath: event.localPath, mime: event.mime, filename: event.filename, durationMs: event.durationMs, totalSize: event.totalSize },
-        at: event.at,
-        status: 'sent',
-      }
+      const message = receivedMedia(event)
+      const label = message.text
       const nextMessages = [...(get().messages[event.peerId] ?? []), message]
       const nextConversations = { ...get().conversations, [event.peerId]: { ...peer, accepted: get().conversations[event.peerId]?.accepted, lastMessageText: label, lastMessageAt: event.at } }
       set(state => ({
