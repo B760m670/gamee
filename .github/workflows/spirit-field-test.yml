@@ -1,0 +1,41 @@
+name: Spirit Node isolated first contact
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths:
+      - 'tests/field/**'
+      - 'packages/p2p-core/**'
+      - 'packages/relay-node/**'
+      - 'packages/crypto-core/**'
+      - 'packages/ledger-core/**'
+      - '.github/workflows/spirit-field-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  two-subnets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            packages/p2p-core -> ../../target
+            packages/relay-node -> ../../target
+      - name: Compile real operator and two test clients
+        run: |
+          mkdir -p packages/p2p-core/examples
+          cp tests/field/client.rs packages/p2p-core/examples/field.rs
+          cargo build --release --locked --manifest-path packages/p2p-core/Cargo.toml --example field
+          cargo build --release --locked --manifest-path packages/relay-node/Cargo.toml --bin spirit-node
+      - name: Verify lookup, signed prekey, encrypted message and reply with no direct route
+        timeout-minutes: 4
+        run: bash tests/field/run.sh
