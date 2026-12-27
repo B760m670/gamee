@@ -123,7 +123,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk --locked
 bash apps/mobile/ios/scripts/build-android-native.sh
 bash apps/android/gradlew -p apps/spirit-node-android --no-daemon assembleDebug
-adb install -r apps/spirit-node-android/build/outputs/apk/debug/app-debug.apk
+adb install -r apps/spirit-node-android/build/outputs/apk/debug/SpiritNode-debug.apk
 ```
 
 Поддержаны arm64-v8a и x86_64, Android 8 и новее. У приложения отдельный пакет `org.spirit.node.preview`, отдельная идентичность и локальная база. Тестовая подпись CI не предназначена для постоянных обновлений. Для постоянного узла используйте собственный стабильный ключ подписи приложения. Удаление приложения или очистка данных уничтожит идентичность этого узла.
