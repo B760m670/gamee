@@ -28,12 +28,13 @@ swiftc -swift-version 5 -I . -L "$target" -lspiritchat_crypto_core_ffi \
   "$here/main.swift" -o swiftpeer
 kotlinc -cp "$TEST_CP" uniffi/*/*.kt \
   "$module"/android/src/main/java/expo/modules/spiritchatcryptocore/{ChatEngine,Groups,PeerEvents,MediaTransfer}.kt \
-  "$here/AndroidPeer.kt" "$here/../AndroidChatTest.kt" -include-runtime -d android.jar
+  "$here/AndroidPeer.kt" "$here/../AndroidChatTest.kt" "$here/../AndroidNodeTest.kt" -include-runtime -d android.jar
 export LD_LIBRARY_PATH="$target:${LD_LIBRARY_PATH:-}"
 export HOME="$work" XDG_CONFIG_HOME="$work" XDG_DATA_HOME="$work"
 run_test() {
   java -Djna.library.path="$target" -cp "$work/android.jar:$TEST_CP" "expo.modules.spiritchatcryptocore.$1"
 }
+java -Djna.library.path="$target" -cp "$work/android.jar:$TEST_CP" AndroidNodeTestKt
 run_test AndroidChatTestKt
 for first in kotlin swift; do
   mkdir -p "$work/$first/android"

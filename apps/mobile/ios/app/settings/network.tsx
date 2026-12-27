@@ -19,6 +19,8 @@ import {
 } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { useProfileStore } from '../../store/profile'
+import { NodeScanner } from '../../components/NodeScanner'
+import { appendNodeQr, entryPointStatus } from '../../utils/nodeAddress'
 import { invitationRoute } from '../../utils/contactLink'
 
 /**
@@ -347,11 +349,25 @@ function readNativeSnapshot() {
 
 function EntryPoints({ peerId }: { peerId: string }) {
   const [draft, setDraft] = useState('')
+  const [saved, setSaved] = useState<string[]>([])
   const [loaded, setLoaded] = useState(false)
   const [status, setStatus] = useState('')
+  const connected = useAccountNetwork(s => s.connectedPeers)
+  const compatible = useAccountNetwork(s => s.ledgerPeers)
+  const stats = entryPointStatus(saved, connected, compatible)
+  function scan(value: string) {
+    try {
+      setDraft(appendNodeQr(draft, value, peerId))
+      setStatus('Адрес добавлен в черновик. Сверьте Peer ID и нажмите «Сохранить узлы».')
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Не удалось распознать адрес.')
+    }
+  }
   function load() {
     try {
-      setDraft(bootstrapPeers(peerId).join('\n'))
+      const entries = bootstrapPeers(peerId)
+      setSaved(entries)
+      setDraft(entries.join('\n'))
       setLoaded(true)
       setStatus('')
     } catch { setStatus('Узел ещё не запущен.') }
@@ -362,8 +378,8 @@ function EntryPoints({ peerId }: { peerId: string }) {
     const addresses = draft.split(/\s+/).filter(Boolean)
     try {
       setBootstrapPeers(peerId, addresses)
-      load()
-      setStatus(addresses.length ? 'Адреса сохранены. Проверяю соединения…' : 'Список адресов очищен.')
+      setSaved(addresses)
+      setStatus(addresses.length ? 'Адреса сохранены.' : 'Список адресов очищен.')
     } catch {
       setStatus('Не удалось сохранить. Проверьте адреса, Peer ID и доступность узла.')
     }
@@ -373,10 +389,14 @@ function EntryPoints({ peerId }: { peerId: string }) {
     <TextInput multiline autoCapitalize="none" autoCorrect={false} value={draft} editable={loaded}
       accessibilityLabel="Адреса узлов входа" placeholder="/ip4/…/tcp/…/p2p/…" placeholderTextColor="#94949c"
       onChangeText={v => { setDraft(v); setStatus('') }} style={[s.addressInput, { minHeight: 68, fontSize: 14 }]} />
+    {loaded && <NodeScanner onScan={scan} />}
     <Pressable onPress={save} accessibilityRole="button">
       <Text style={s.connectLabel}>{loaded ? 'Сохранить узлы' : 'Повторить загрузку'}</Text>
     </Pressable>
-    {!!status && <Text style={s.hint}>{status}</Text>}
+    {!!status && <Text accessibilityLiveRegion="polite" style={s.hint}>{status}</Text>}
+    {stats.total > 0 && <Text style={s.hint}>
+      Подключено сохранённых узлов {stats.connected} из {stats.total}. Поддерживают синхронизацию цепочки {stats.compatible}.
+    </Text>}
   </Section>
 }
 

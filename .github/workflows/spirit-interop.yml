@@ -1,0 +1,63 @@
+name: Spirit mobile interoperability
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths:
+      - 'apps/mobile/ios/**'
+      - 'packages/**'
+      - '.github/workflows/spirit-interop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check address, contact and message handling
+        working-directory: apps/mobile/ios
+        run: |
+          node scripts/node-address.test.mjs
+          node scripts/contact-link.test.mjs
+          node scripts/check-android.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/crypto-core-ffi
+      - name: Verify host tools and JVM test dependencies
+        working-directory: ${{ runner.temp }}
+        run: |
+          swiftc --version
+          kotlinc -version
+          maven=https://repo.maven.apache.org/maven2
+          curl -fsSL --retry 3 "$maven/net/java/dev/jna/jna/5.18.1/jna-5.18.1.jar" -o jna.jar
+          curl -fsSL --retry 3 "$maven/org/json/json/20250517/json-20250517.jar" -o json.jar
+          curl -fsSL --retry 3 "$maven/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.jar" -o coroutines.jar
+          sha256sum -c - <<'SUMS'
+          260c4b1e22b1db9e110ee441c4f13ce115f841fa48c41d78750986214b395557  jna.jar
+          3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  json.jar
+          9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5  coroutines.jar
+          SUMS
+          echo "TEST_CP=$PWD/jna.jar:$PWD/json.jar:$PWD/coroutines.jar" >> "$GITHUB_ENV"
+      - name: Build the matching native library and binding generator
+        run: cargo build --locked --release --manifest-path packages/crypto-core-ffi/Cargo.toml --lib --bin uniffi-bindgen
+      - name: Check operator reconnect and two-way first contact, media and groups
+        timeout-minutes: 6
+        env:
+          SKIP_RUST_BUILD: '1'
+        run: bash apps/mobile/ios/scripts/interop/run.sh
