@@ -21,6 +21,7 @@ internal fun localOnly(addr: String) =
 
 class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var updates: UpdatesPanel
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val prefs = getSharedPreferences("operator", MODE_PRIVATE)
@@ -51,6 +52,8 @@ class MainActivity : Activity() {
         })
         label("Spirit Node", 30f)
         label("Версия " + packageManager.getPackageInfo(packageName, 0).versionName, 14f)
+        updates = UpdatesPanel(this, scope)
+        row(updates.button)
         val status = label("Остановлен", 18f)
         label("Узел помогает находить участников, пересылает трафик, хранит зашифрованные сообщения и проверяет цепочку. Другие узлы видят ваш адрес. Учитывайте расход батареи и трафика.", 14f)
         label("Порт TCP и QUIC", 16f)
@@ -160,6 +163,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         scope.cancel()
+        updates.dismiss()
         super.onDestroy()
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "org.spirit.node.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2-preview"
+        versionCode = 3
+        versionName = "0.3-preview"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].java.srcDir(bindings.resolve("java"))
@@ -24,6 +24,9 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("androidx.core:core:1.15.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
     implementation("com.google.zxing:core:3.5.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("net.java.dev.jna:jna:5.18.1@aar")

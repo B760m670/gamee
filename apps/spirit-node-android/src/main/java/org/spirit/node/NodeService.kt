@@ -21,6 +21,12 @@ class NodeService : Service() {
     companion object {
         val state = MutableStateFlow(Snapshot("Остановлен"))
         private val exclusive = Mutex()
+        suspend fun awaitStopped() {
+            withTimeout(12_000) {
+                while (state.value.running) delay(50)
+                exclusive.withLock { /* wait for redb and the previous swarm to close */ }
+            }
+        }
         private const val CHANNEL = "operator"
         private const val STOP = "org.spirit.node.STOP"
     }

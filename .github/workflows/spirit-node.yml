@@ -5,6 +5,7 @@ on:
     paths:
       - 'packages/**'
       - 'apps/spirit-node-android/**'
+      - 'tests/android/node_update_fixture.py'
       - 'apps/mobile/ios/modules/spiritchat-crypto-core/**'
       - '.github/workflows/spirit-node.yml'
   workflow_dispatch:
@@ -101,10 +102,10 @@ jobs:
           fi
           command -v cargo-ndk || cargo install cargo-ndk --locked
           bash apps/mobile/ios/scripts/build-android-native.sh
-      - name: Check out 0.1 for upgrade test
+      - name: Check out 0.2 for upgrade test
         uses: actions/checkout@v4
         with:
-          ref: 5aadeeb92858ece98bacf5b27f65766602bcfc57
+          ref: f1dc91de57406cbea6946e1ae9e32c34c7d2a218
           persist-credentials: false
           path: baseline
           sparse-checkout: apps/spirit-node-android
@@ -117,6 +118,7 @@ jobs:
           for dir in baseline/apps/spirit-node-android apps/spirit-node-android; do
             bash apps/android/gradlew -p "$dir" assembleRelease
           done
+          bash apps/android/gradlew -p apps/spirit-node-android testReleaseUnitTest
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storepass android -keypass android -alias ci -keyalg RSA -keysize 3072 -validity 10 -dname "CN=Operator emulator"
           sign_for_emulator() {
@@ -126,6 +128,9 @@ jobs:
           }
           sign_for_emulator baseline/apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk before.apk
           sign_for_emulator apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk after.apk
+          python3 tests/android/node_update_fixture.py
+          bash apps/android/gradlew -p fixture/apps/spirit-node-android assembleRelease
+          sign_for_emulator fixture/apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk fixture.apk
           rm "$RUNNER_TEMP/test.p12"
       - uses: actions/upload-artifact@v4
         with:
