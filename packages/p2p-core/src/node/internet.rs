@@ -1,4 +1,4 @@
-//! Optional public discovery. Provider records contain a routing hint only.
+//! Optional provider discovery in the Spirit overlay. Provider records contain a routing hint only.
 //! A lookup never produces a contact, an owner, a chat, or a send on its own.
 //! The existing authenticated connection and validated ledger are authoritative.
 use super::*;
@@ -88,7 +88,7 @@ impl Discovery {
     }
 
     fn lookup(&mut self, swarm: &mut Swarm<Behaviour>, key: RecordKey, target: Option<PeerId>) {
-        let id = swarm.behaviour_mut().kad_public.get_providers(key);
+        let id = swarm.behaviour_mut().kad.get_providers(key);
         self.lookups.insert(
             id,
             Lookup {
@@ -127,7 +127,7 @@ impl Discovery {
             if q.target.is_some() {
                 return true;
             }
-            if let Some(mut query) = swarm.behaviour_mut().kad_public.query_mut(id) {
+            if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(id) {
                 query.finish();
             }
             false
@@ -169,7 +169,7 @@ impl Discovery {
         {
             return;
         }
-        if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+        if swarm.behaviour_mut().kad.kbuckets().next().is_none() {
             search.report(events, "waiting");
             return;
         }
@@ -201,7 +201,7 @@ impl Discovery {
         self.announcements.clear();
         self.retry_announcement = None;
         for key in self.advertised.drain(..) {
-            swarm.behaviour_mut().kad_public.stop_providing(&key);
+            swarm.behaviour_mut().kad.stop_providing(&key);
         }
         self.last_path = None;
         self.last_announcement = None;
@@ -227,7 +227,7 @@ pub(super) fn configure(
     if !enabled {
         d.cancel_search(swarm);
         for id in d.lookups.keys() {
-            if let Some(mut query) = swarm.behaviour_mut().kad_public.query_mut(id) {
+            if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(id) {
                 query.finish();
             }
         }
@@ -290,7 +290,7 @@ pub(super) fn maintain(
         d.stop_announcing(swarm);
         return;
     };
-    if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+    if swarm.behaviour_mut().kad.kbuckets().next().is_none() {
         // A successful start_providing call alone does not mean any
         // directory actually received the record.
         d.stop_announcing(swarm);
@@ -316,7 +316,7 @@ pub(super) fn maintain(
     }
     d.stop_announcing(swarm);
     for k in keys {
-        if let Ok(id) = swarm.behaviour_mut().kad_public.start_providing(k.clone()) {
+        if let Ok(id) = swarm.behaviour_mut().kad.start_providing(k.clone()) {
             d.announcements.insert(id);
             d.advertised.push(k);
         }

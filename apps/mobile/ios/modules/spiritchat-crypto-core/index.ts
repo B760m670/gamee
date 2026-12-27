@@ -140,6 +140,8 @@ const NativeCryptoCore = requireNativeModule<
     p2pIsReady(): boolean
     p2pLastStartupErrorDescription(): string | null
     p2pListenAddresses(): string[]
+    p2pBootstrapPeers(peerId: string): string[]
+    p2pSetBootstrapPeers(peerId: string, addresses: string[]): void
     p2pInternetEnabled(): boolean
     p2pConfigureInternet(peerId: string, enabled: boolean, username: string): void
     p2pFindInternetUsername(peerId: string, username: string): void
@@ -327,7 +329,7 @@ export function removeAccount(slot: number): void {
  * This device's libp2p PeerId, base58-encoded. The node behind it is
  * started once per app run (see P2pSession.swift) using the same identity
  * seed as `fingerprint()`/`publicKeyBase64()` above, and joins the public
- * IPFS DHT — there is no server or relay this project operates.
+ * Spirit DHT using saved peers, local discovery and configured entry points.
  */
 export function p2pLocalPeerId(): string {
   return NativeCryptoCore.p2pLocalPeerId()
@@ -372,6 +374,14 @@ export function p2pListenAddresses(): string[] {
 
 export function internetEnabled(): boolean {
   try { return NativeCryptoCore.p2pInternetEnabled() } catch { return false }
+}
+
+export function bootstrapPeers(peerId: string): string[] {
+  return NativeCryptoCore.p2pBootstrapPeers(peerId)
+}
+
+export function setBootstrapPeers(peerId: string, addresses: string[]) {
+  NativeCryptoCore.p2pSetBootstrapPeers(peerId, addresses)
 }
 
 export function configureInternet(peerId: string, enabled: boolean, username: string | null) {

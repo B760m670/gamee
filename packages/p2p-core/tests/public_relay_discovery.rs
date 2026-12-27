@@ -1,4 +1,4 @@
-//! A fresh node discovers a standing relay through a public-DHT-only
+//! A fresh node discovers a standing relay through an independent DHT-only
 //! peer, reserves a circuit, and submits a mailbox deposit.
 
 use std::time::Duration;
@@ -10,23 +10,23 @@ use spiritchat_p2p_core::{Command, P2pEvent, P2pNode};
 const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(libp2p::swarm::NetworkBehaviour)]
-struct PublicDht {
+struct TestDht {
     kad: kad::Behaviour<kad::store::MemoryStore>,
     identify: identify::Behaviour,
 }
 
-async fn public_dht_hub() -> (PeerId, Multiaddr, tokio::task::JoinHandle<()>) {
+async fn dht_hub(scoped: bool) -> (PeerId, Multiaddr, tokio::task::JoinHandle<()>) {
     let mut hub = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
         .unwrap()
-        .with_behaviour(|key| {
+        .with_behaviour(move |key| {
             let peer = key.public().to_peer_id();
-            let mut kad = kad::Behaviour::new(peer, kad::store::MemoryStore::new(peer));
+            let mut kad = kad::Behaviour::with_config(peer, kad::store::MemoryStore::new(peer), if scoped { kad::Config::new(spiritchat_p2p_core::PRIVATE_DHT_PROTOCOL) } else { kad::Config::default() });
             kad.set_mode(Some(kad::Mode::Server));
-            PublicDht {
+            TestDht {
                 kad,
-                identify: identify::Behaviour::new(identify::Config::new("/test-ipfs/1".into(), key.public())),
+                identify: identify::Behaviour::new(identify::Config::new("/test-spirit/1".into(), key.public())),
             }
         }).unwrap().build();
     let peer = *hub.local_peer_id();
@@ -40,7 +40,7 @@ async fn public_dht_hub() -> (PeerId, Multiaddr, tokio::task::JoinHandle<()>) {
     }).await.unwrap();
     let task = tokio::spawn(async move {
         loop {
-            if let SwarmEvent::Behaviour(PublicDhtEvent::Identify(identify::Event::Received { peer_id, info, .. })) =
+            if let SwarmEvent::Behaviour(TestDhtEvent::Identify(identify::Event::Received { peer_id, info, .. })) =
                 hub.select_next_some().await
             {
                 for address in info.listen_addrs {
@@ -65,7 +65,7 @@ async fn wait_for_event(node: &mut P2pNode, mut matches: impl FnMut(P2pEvent) ->
 async fn a_fresh_node_discovers_a_standing_relay_and_deposits_through_it() {
     let relay_dir = tempfile::tempdir().unwrap();
     let phone_dir = tempfile::tempdir().unwrap();
-    let (hub_peer, hub_address, hub_task) = public_dht_hub().await;
+    let (hub_peer, hub_address, hub_task) = dht_hub(true).await;
     let mut relay = P2pNode::spawn_relay([102; 32], vec![], None, relay_dir.path().join("ledger.redb")).unwrap();
     let mut phone = P2pNode::spawn_with_bootstrap([103; 32], vec![], phone_dir.path().join("ledger.redb")).unwrap();
     let relay_peer = relay.local_peer_id();
@@ -111,4 +111,23 @@ async fn a_fresh_node_discovers_a_standing_relay_and_deposits_through_it() {
     tokio::time::timeout(WAIT_TIMEOUT, accepted).await.unwrap().unwrap().unwrap();
     wait_for_event(&mut relay, |event| matches!(event, P2pEvent::MailboxDepositStored)).await;
     hub_task.abort();
+}
+
+#[tokio::test]
+async fn default_kademlia_peer_cannot_seed_private_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let (peer, address, hub) = dht_hub(false).await;
+    let mut node = P2pNode::spawn_network(
+        [79; 32], dir.path().join("ledger.redb"),
+        spiritchat_p2p_core::NetworkConfig {
+            bootstrap: vec![address.with_p2p(peer).unwrap()], mdns: false, ..Default::default()
+        },
+    ).unwrap();
+    wait_for_event(&mut node, |event| matches!(event, P2pEvent::PeerIdentified { peer: id, .. } if id == peer)).await;
+    node.command(Command::AnnouncePublicRelay).unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(2), wait_for_event(&mut node, |event|
+        matches!(event, P2pEvent::PublicRelayAnnounced | P2pEvent::PublicRelayAnnouncementFailed { .. })
+    )).await.is_err());
+    assert!(!dir.path().join("ledger.peers").exists());
+    hub.abort();
 }

@@ -7,6 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   p2pIsReady,
   p2pDial,
+  bootstrapPeers,
+  setBootstrapPeers,
   configureInternet,
   p2pLocalPeerId,
   p2pLastStartupErrorDescription,
@@ -109,7 +111,7 @@ export default function NetworkScreen() {
         ? 'Имя отсутствует в текущей цепочке. Поиск по нему недоступен.'
         : owner.peerId !== peerId
           ? 'В текущей цепочке у имени другой владелец.'
-          : 'Имя подтверждено локально. Для объявления нужен маршрут и связь с публичной сетью.')
+          : 'Имя подтверждено локально. Для объявления нужен маршрут и связь с другими узлами Spirit.')
     }).catch(() => { if (active) setNameStatus('Не удалось проверить имя.') })
     return () => { active = false }
   }, [internetEnabled, username, peerId, network.chainHash, network.syncedAt])
@@ -124,7 +126,7 @@ export default function NetworkScreen() {
   function toggleDiscovery(enabled: boolean) {
     if (!enabled) return setDiscovery(false)
     Alert.alert('Обнаружение через интернет',
-      'Публичные узлы IPFS могут связать ваш Peer ID с маршрутом и угадать ваше имя. Нажатие «Поиск» на клавиатуре или «Искать через интернет» отправит запрос в публичную сеть. Ретранслятор видит адреса и факт связи. Текст сообщений зашифрован. Записи могут сохраняться после отключения.',
+      'Участники сети Spirit могут связать ваш Peer ID с маршрутом и угадать ваше имя. Нажатие «Поиск» на клавиатуре или «Искать через интернет» отправит запрос в сеть Spirit. Ретранслятор видит адреса и факт связи. Текст сообщений зашифрован. Записи могут сохраняться после отключения.',
       [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => setDiscovery(true) }])
   }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
@@ -207,6 +209,8 @@ export default function NetworkScreen() {
           </View>
           <Text style={s.hint}>{copy.detail}</Text>
         </Section>
+
+        {peerId && <EntryPoints key={peerId} peerId={peerId} />}
 
         <Section title="Разные сети и LTE">
           <View style={s.row}>
@@ -339,6 +343,41 @@ function readNativeSnapshot() {
   try { listenAddresses = p2pListenAddresses() } catch {}
 
   return { ready, peerId, startupError, listenAddresses }
+}
+
+function EntryPoints({ peerId }: { peerId: string }) {
+  const [draft, setDraft] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [status, setStatus] = useState('')
+  function load() {
+    try {
+      setDraft(bootstrapPeers(peerId).join('\n'))
+      setLoaded(true)
+      setStatus('')
+    } catch { setStatus('Узел ещё не запущен.') }
+  }
+  useEffect(load, [peerId])
+  function save() {
+    if (!loaded) { load(); return }
+    const addresses = draft.split(/\s+/).filter(Boolean)
+    try {
+      setBootstrapPeers(peerId, addresses)
+      load()
+      setStatus(addresses.length ? 'Адреса сохранены. Проверяю соединения…' : 'Список адресов очищен.')
+    } catch {
+      setStatus('Не удалось сохранить. Проверьте адреса, Peer ID и доступность узла.')
+    }
+  }
+  return <Section title="Узлы входа">
+    <Text style={s.hint}>Добавьте адреса независимых узлов по одному на строку. Каждый узел видит ваш IP и Peer ID. Без адресов доступны поиск в локальной сети и ранее найденные узлы.</Text>
+    <TextInput multiline autoCapitalize="none" autoCorrect={false} value={draft} editable={loaded}
+      accessibilityLabel="Адреса узлов входа" placeholder="/ip4/…/tcp/…/p2p/…" placeholderTextColor="#94949c"
+      onChangeText={v => { setDraft(v); setStatus('') }} style={[s.addressInput, { minHeight: 68, fontSize: 14 }]} />
+    <Pressable onPress={save} accessibilityRole="button">
+      <Text style={s.connectLabel}>{loaded ? 'Сохранить узлы' : 'Повторить загрузку'}</Text>
+    </Pressable>
+    {!!status && <Text style={s.hint}>{status}</Text>}
+  </Section>
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

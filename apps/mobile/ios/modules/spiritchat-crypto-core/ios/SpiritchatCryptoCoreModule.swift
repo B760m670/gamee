@@ -240,6 +240,17 @@ public class SpiritchatCryptoCoreModule: Module {
       try requireP2pSession().currentListenAddresses()
     }
 
+    Function("p2pBootstrapPeers") { (peerId: String) throws -> [String] in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      return session.node.bootstrapPeers()
+    }
+    Function("p2pSetBootstrapPeers") { (peerId: String, addresses: [String]) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      try session.node.setBootstrapPeers(addresses: addresses)
+    }
+
     Function("p2pInternetEnabled") { () throws -> Bool in
       let session = try requireP2pSession()
       return UserDefaults.standard.bool(forKey: "spiritchat.internet.\(session.peerId)")

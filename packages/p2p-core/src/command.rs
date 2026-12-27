@@ -6,6 +6,10 @@ use spiritchat_ledger_core::{Block, Transaction};
 /// background task driving it (see `node.rs`).
 #[derive(Debug)]
 pub enum Command {
+    #[doc(hidden)]
+    Subscribe { namespace: String, tx: tokio::sync::mpsc::Sender<crate::service::Packet>, done: tokio::sync::oneshot::Sender<crate::Result<()>> },
+    #[doc(hidden)]
+    SendPacket { namespace: String, to: PeerId, bytes: Vec<u8>, done: tokio::sync::oneshot::Sender<crate::Result<()>> },
     /// Opt in per identity. Only confirmed names owned by this node may be advertised.
     ConfigureInternet { enabled: bool, username: Option<String> },
     /// Explicit user action. A provider is a connection hint, never a username owner.

@@ -12,14 +12,16 @@ use std::path::Path;
 
 fn phone(identity: &IdentityKeyPair, dir: &Path) -> P2pNode {
     let seed = identity.to_bytes();
-    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false).unwrap();
+    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false, false).unwrap();
     swarm.behaviour_mut().mdns = None.into();
     let local_peer_id = *swarm.local_peer_id();
     let (secret, public) = mix::routing_keypair_from_seed(&seed);
     let (command_tx, commands) = mpsc::unbounded_channel();
     let (events, event_rx) = mpsc::unbounded_channel();
+    let peers = bootstrap::Peers::open(local_peer_id, &dir.join("ledger.redb"), vec![]).unwrap();
+    let network = peers.control.clone();
     let task = tokio::spawn(run_event_loop(
-        swarm,
+        swarm, peers,
         ChainStore::open(&dir.join("ledger.redb")).unwrap(),
         mailbox::MailboxStore::open(&dir.join("mailbox.redb")).unwrap(),
         secret,
@@ -28,7 +30,7 @@ fn phone(identity: &IdentityKeyPair, dir: &Path) -> P2pNode {
         events,
     ));
     P2pNode {
-        local_peer_id,
+        network, local_peer_id,
         command_tx,
         event_rx,
         _task: task,
@@ -288,7 +290,7 @@ async fn public_router_with_bootstrap(
         .unwrap()
         .with_behaviour(|key| {
             let id = key.public().to_peer_id();
-            let mut kad = kad::Behaviour::new(id, kad::store::MemoryStore::new(id));
+            let mut kad = kad::Behaviour::with_config(id, kad::store::MemoryStore::new(id), kad::Config::new(behaviour::PRIVATE_DHT_PROTOCOL));
             kad.set_mode(Some(kad::Mode::Server));
             Router {
                 identify: identify::Behaviour::new(identify::Config::new(

@@ -73,6 +73,16 @@ class SpiritchatCryptoCoreModule : Module() {
     Function("p2pIsReady") { sessions.active() != null }
     Function("p2pLastStartupErrorDescription") { sessions.error() }
     Function("p2pListenAddresses") { active.addresses.toList() }
+    Function("p2pBootstrapPeers") { peer: String ->
+      val session = active
+      require(session.peer == peer)
+      session.node.bootstrapPeers()
+    }
+    Function("p2pSetBootstrapPeers") { peer: String, addresses: List<String> ->
+      val session = active
+      require(session.peer == peer)
+      session.node.setBootstrapPeers(addresses)
+    }
     Function("p2pInternetEnabled") { active.internet }
     Function("p2pConfigureInternet") { peer: String, enabled: Boolean, name: String ->
       val session = active

@@ -35,10 +35,11 @@ pub fn encode_addresses(addresses: &[Multiaddr]) -> Vec<u8> {
 }
 
 pub fn decode_addresses(bytes: &[u8]) -> Vec<Multiaddr> {
+    if bytes.len() > 16384 { return Vec::new(); }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Vec::new();
     };
-    text.lines().filter_map(|line| line.parse().ok()).collect()
+    text.lines().take(32).filter(|line| line.len() <= 512).filter_map(|line| line.parse().ok()).collect()
 }
 
 #[cfg(test)]

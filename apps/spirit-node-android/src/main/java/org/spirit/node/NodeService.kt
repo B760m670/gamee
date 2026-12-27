@@ -1,0 +1,137 @@
+package org.spirit.node
+
+import android.app.*
+import android.content.Intent
+import android.util.AtomicFile
+import java.io.File
+import java.security.SecureRandom
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import uniffi.spiritchat_crypto_core_ffi.FfiP2pNode
+import uniffi.spiritchat_crypto_core_ffi.FfiP2pEvent as Event
+
+class NodeService : Service() {
+    data class Snapshot(val status: String, val details: String = "", val running: Boolean = false)
+    companion object {
+        val state = MutableStateFlow(Snapshot("Остановлен"))
+        private val exclusive = Mutex()
+        private const val CHANNEL = "operator"
+        private const val STOP = "org.spirit.node.STOP"
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var worker: Job? = null
+    override fun onBind(intent: Intent?) = null
+
+    private fun notification(): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val stop = PendingIntent.getService(this, 1, Intent(this, NodeService::class.java).setAction(STOP), flags)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Работа узла", NotificationManager.IMPORTANCE_LOW))
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("Spirit Node")
+            .setContentText("Сетевой узел запущен. Нажмите для просмотра соединений.")
+            .setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+            .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(1, notification())
+        if (worker?.isActive != true) {
+            state.value = Snapshot("Запуск…", running = true)
+            worker = scope.launch {
+                try {
+                    exclusive.withLock { operate() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        state.value = Snapshot("Ошибка запуска или работы узла", e.message.orEmpty().take(400))
+                        stopSelf()
+                    }
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun loadIdentity(): ByteArray {
+        val file = AtomicFile(File(noBackupFilesDir, "identity.seed"))
+        if (file.baseFile.exists() || File(noBackupFilesDir, "identity.seed.bak").exists()) {
+            return file.readFully().also { check(it.size == 32) { "Повреждён ключ узла" } }
+        }
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        check(file.readFully().contentEquals(bytes)) { "Не удалось сохранить ключ" }
+        return bytes
+    }
+
+    private suspend fun operate() = coroutineScope {
+        val prefs = getSharedPreferences("operator", MODE_PRIVATE)
+        val pins = prefs.getString("seeds", "").orEmpty().lines().filter(String::isNotBlank)
+        val seed = loadIdentity()
+        val node = try {
+            FfiP2pNode.spawnOperator(seed, File(noBackupFilesDir, "ledger.redb").absolutePath,
+                prefs.getInt("port", 41417).toUShort(), pins, prefs.getBoolean("mdns", true))
+        } finally {
+            seed.fill(0)
+        }
+        try {
+            val id = node.localPeerId()
+            val peers = mutableSetOf<String>()
+            val addresses = linkedSetOf<String>()
+            var height = "—"
+            val announce = launch {
+                while (isActive) {
+                    node.queryChainTip()
+                    node.announceMixRelay()
+                    delay(30_000)
+                }
+            }
+            try {
+                while (isActive) {
+                    when (val event = node.nextEvent() ?: error("Узел завершил работу")) {
+                        is Event.ListeningOn -> addresses.add(event.address)
+                        is Event.ListenAddressExpired -> addresses.remove(event.address)
+                        is Event.PeerConnected -> peers.add(event.peerId)
+                        is Event.PeerDisconnected -> peers.remove(event.peerId)
+                        is Event.ChainTipChanged -> height = event.height.toString()
+                        else -> continue
+                    }
+                    ensureActive()
+                    val list = addresses.joinToString("\n\n") { "$it/p2p/$id" }
+                    state.value = Snapshot(if (addresses.isEmpty()) "Ожидание сети" else "Узел работает",
+                        "Соединений  ${peers.size}     Высота цепочки  $height\n\nАдреса для подключения\n\n$list", true)
+                }
+            } finally {
+                announce.cancel()
+                withContext(NonCancellable) { announce.join() }
+            }
+        } finally {
+            runCatching { node.shutdown() }
+            node.close()
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (state.value.running) state.value = Snapshot("Остановлен")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+}
