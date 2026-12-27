@@ -43,6 +43,14 @@ def check_apk(apk, code, name):
             require(f"lib/{abi}/libspiritchat_crypto_core_ffi.so" in files, f"Missing native core for {abi}")
 
 
+def verify_signed(signed, code, name):
+    report = command(*SIGNER, "verify", "--verbose", "--print-certs", signed)
+    require(re.findall(r"certificate SHA-256 digest: ([a-f0-9]{64})", report) == [CERT],
+            "Unexpected signing certificate")
+    require(re.search(r"Verified using v2 scheme .*: true", report), "Missing Android 8 signature")
+    check_apk(signed, code, name)
+
+
 def prepare(source, digest, code, name, output):
     keys = Path(os.environ["SPIRIT_NODE_SIGNING_DIR"])
     checksum = output.with_suffix(".apk.sha256")
@@ -65,11 +73,7 @@ def prepare(source, digest, code, name, output):
         command(*SIGNER, "sign", "--ks", keys / "operator.p12", "--ks-key-alias", "operator",
                 "--ks-pass", "file:" + str(keys / "password"), "--v4-signing-enabled", "false",
                 "--out", signed, unsigned)
-        report = command(*SIGNER, "verify", "--verbose", "--print-certs", signed)
-        require(re.findall(r"certificate SHA-256 digest: ([a-f0-9]{64})", report) == [CERT],
-                "Unexpected signing certificate")
-        require(re.search(r"Verified using v2 scheme .*: true", report), "Missing Android 8 signature")
-        check_apk(signed, code, name)
+        verify_signed(signed, code, name)
         with signed.open("rb") as stream:
             line = f"{sha256(stream)}  {output.name}\n"
         os.link(signed, output)
