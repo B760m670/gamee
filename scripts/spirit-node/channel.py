@@ -52,9 +52,10 @@ def release_assets():
     release = json.loads(command("gh", "api", url))
     require(release["tag_name"] == TAG and release["prerelease"] and not release["draft"],
             "Wrong release channel")
-    pages = json.loads(command("gh", "api", "--paginate", "--slurp",
-                              f"repos/{REPO}/releases/{release['id']}/assets?per_page=100"))
-    return {entry["name"]: entry for page in pages for entry in page}
+    # Older gh clients support --paginate but not --slurp. Emit one object per line.
+    rows = command("gh", "api", "--paginate", "--jq", ".[] | @json",
+                   f"repos/{REPO}/releases/{release['id']}/assets?per_page=100")
+    return {entry["name"]: entry for entry in map(json.loads, rows.splitlines())}
 
 
 def publish(apk, candidate):
