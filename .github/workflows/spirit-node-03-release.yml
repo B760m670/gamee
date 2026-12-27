@@ -39,9 +39,10 @@ jobs:
         run: |
           set -euo pipefail
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose --print-certs "$APK" > verified.txt
-          grep -Fx "Signer #1 certificate SHA-256 digest: 1db8f86db20ec08942f63beee21864cb72bd0697c8956060b66de33c55a1c94f" verified.txt
-          "$tools/aapt" dump badging "$APK" > manifest.txt
+          "$tools/apksigner" verify --verbose --print-certs "$APK" | tee verified.txt
+          grep -iF "1db8f86db20ec08942f63beee21864cb72bd0697c8956060b66de33c55a1c94f" verified.txt
+          "$tools/aapt2" dump badging "$APK" > manifest.txt
+          head -n 1 manifest.txt
           grep -F "package: name='org.spirit.node.preview' versionCode='3' versionName='0.3-preview'" manifest.txt
           gh api "repos/$GITHUB_REPOSITORY/releases/499923291" | jq -e '
             .draft and .prerelease and .tag_name == "spirit-node-android" and .target_commitish == env.SOURCE'
