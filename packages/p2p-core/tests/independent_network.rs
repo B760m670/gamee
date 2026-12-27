@@ -132,9 +132,76 @@ async fn automatic_reconnect_after_partition() {
     let mut b = start(71, &db, vec![addr], None);
     identified(&mut b, peer).await;
     stop(a).await;
+    // Extend the surviving side during the partition. On restart the
+    // lagging side has neither a manual seed nor a user-initiated sync.
+    b.command(Command::StartMining {
+        public_key: [71; 32],
+    })
+    .unwrap();
+    let mined = timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(P2pEvent::NewBlockMined { height }) = b.next_event().await {
+                return height;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    b.command(Command::StopMining).unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let a = start(70, &da, vec![], Some(port));
+    let mut a = start(70, &da, vec![], Some(port));
     identified(&mut b, peer).await;
+    timeout(Duration::from_secs(15), async {
+        while let Some(event) = a.next_event().await {
+            if let P2pEvent::ChainSyncCompleted { peer, height } = event {
+                if peer == b.local_peer_id() && height >= mined {
+                    return;
+                }
+            }
+        }
+        panic!("lagging peer shut down");
+    })
+    .await
+    .expect("missed blocks were not recovered");
     stop(a).await;
     stop(b).await;
+}
+
+#[tokio::test]
+async fn relay_dialing_the_phone_first_still_provides_a_circuit() {
+    let (phone_dir, relay_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut phone = start(75, &phone_dir, vec![], None);
+    let target = address(&mut phone).await;
+    let relay = P2pNode::spawn_network(
+        [76; 32],
+        relay_dir.path().join("ledger.redb"),
+        NetworkConfig {
+            bootstrap: vec![target],
+            mdns: false,
+            serve_circuits: true,
+            listen_port: None,
+        },
+    )
+    .unwrap();
+    let relay_id = relay.local_peer_id();
+    timeout(Duration::from_secs(12), async {
+        while let Some(event) = phone.next_event().await {
+            match event {
+                P2pEvent::ListeningOn(addr)
+                    if addr
+                        .to_string()
+                        .contains(&format!("/p2p/{relay_id}/p2p-circuit")) =>
+                {
+                    return
+                }
+                P2pEvent::RelayReservationFailed { reason } => panic!("{reason}"),
+                _ => {}
+            }
+        }
+        panic!("phone shut down")
+    })
+    .await
+    .expect("inbound connection never reserved a relay circuit");
+    stop(relay).await;
+    stop(phone).await;
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A `@username` claim published to the public DHT (see
+/// A `@username` claim published to the Spirit DHT (see
 /// `p2p_core::username` and `FfiP2pNode.announceUsername`/
 /// `resolveUsername`) — 32 bytes of Ed25519 public key followed by a
 /// 64-byte signature over the normalized username, so nobody but that

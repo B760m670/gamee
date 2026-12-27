@@ -1,5 +1,5 @@
 //! Publishing/retrieving an account's *encrypted recovery backup* in the
-//! same public DHT `contact_card.rs` already uses — keyed by the owner's
+//! same Spirit DHT `contact_card.rs` already uses — keyed by the owner's
 //! long-term identity public key, since a fresh install restoring from a
 //! recovery phrase has exactly that (derived from the phrase) and nothing
 //! else. The record's contents are opaque ciphertext to this crate and to

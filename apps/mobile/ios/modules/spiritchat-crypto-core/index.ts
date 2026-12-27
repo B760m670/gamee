@@ -509,7 +509,7 @@ export function p2pSetLocalBlobRaw(idHex: string, bytes: Uint8Array): void {
 /**
  * Encrypts `json` (the active account's profile/contacts snapshot) under
  * a key only this account's recovery-phrase holder can derive, and
- * publishes the ciphertext into the public DHT. What makes restoring
+ * publishes the ciphertext into the Spirit DHT. What makes restoring
  * from a phrase bring the account's data back — no server ever holds
  * anything readable. Re-run periodically and on every profile/contacts
  * change. Answered by `recoveryBackupAnnounced`/
@@ -556,7 +556,7 @@ export type UsernameLookup =
   | { status: 'available' }
 
 /**
- * Looks up `username` on the public DHT and waits for the answer — unlike
+ * Looks up `username` on the Spirit DHT and waits for the answer — unlike
  * the raw `p2pResolveUsername`/`onP2pEvent` pair everything else here
  * uses, this one is worth wrapping in a promise because both "check
  * before claiming" and "search for a contact by handle" want to await a

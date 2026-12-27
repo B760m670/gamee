@@ -164,18 +164,7 @@ fn announce_own_addresses(swarm: &mut Swarm<Behaviour>, pending: &mut Pending, a
 /// one of these per interface, so without this filter a published record
 /// would be mostly undialable entries.
 ///
-/// Applying it to what identify reports fixes something that reads like a
-/// mystery in the log. IPFS peers advertise their own loopback addresses,
-/// we stored them, and then dialed `/ip4/127.0.0.1/tcp/4001` expecting a
-/// peer in Korea — reaching our own relay, which answered with its own
-/// identity:
-///
-/// ```text
-/// dial FAILED to QmXppAt…: Unexpected peer ID 12D3KooWJRLv… at /ip4/127.0.0.1/tcp/4001/p2p/QmXppAt…
-/// ```
-///
-/// A dozen of those per minute, each one a routing-table entry that can
-/// be handed back as a "closest peer" and fail.
+/// A remote loopback in Identify would lead back to our own host.
 ///
 /// Private ranges (`10/8`, `192.168/16`, `172.16/12`) are deliberately
 /// *not* filtered: unreachable across the internet, but they are exactly
@@ -488,6 +477,7 @@ struct Pending {
     directed_dials: HashMap<libp2p::swarm::ConnectionId, PeerId>,
     circuit_listener: Option<libp2p::core::transport::ListenerId>,
     outbound_addresses: HashMap<PeerId, Multiaddr>,
+    inbound_routes: HashMap<libp2p::swarm::ConnectionId, Multiaddr>,
     announce: std::collections::HashSet<QueryId>,
     envelope_send: HashMap<OutboundRequestId, PeerId>,
     mailbox_receipts: HashMap<OutboundRequestId, FirstHopReceipt>,
@@ -1386,9 +1376,14 @@ fn handle_swarm_event(
         // was already connected to.
         SwarmEvent::ConnectionEstablished { peer_id, connection_id, num_established, endpoint, .. } => {
             pending.directed_dials.remove(&connection_id);
-            if let libp2p::core::ConnectedPoint::Dialer { address, .. } = endpoint {
-                if !address.iter().any(|protocol| matches!(protocol, Protocol::P2pCircuit)) {
-                    pending.outbound_addresses.insert(peer_id, address);
+            if !endpoint.is_relayed() {
+                match endpoint {
+                    libp2p::core::ConnectedPoint::Dialer { address, .. } => {
+                        pending.outbound_addresses.insert(peer_id, address);
+                    }
+                    libp2p::core::ConnectedPoint::Listener { send_back_addr, .. } => {
+                        pending.inbound_routes.insert(connection_id, send_back_addr);
+                    }
                 }
             }
             known_mix_relays.insert(mix::node_address_for(&peer_id.to_bytes()), peer_id);
@@ -1409,7 +1404,8 @@ fn handle_swarm_event(
         // each other at the same moment dial each other simultaneously,
         // libp2p establishes both, and one is then dropped. A phone
         // switching networks produces the same shape.
-        SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+        SwarmEvent::ConnectionClosed { peer_id, connection_id, num_established, .. } => {
+            pending.inbound_routes.remove(&connection_id);
             if num_established == 0 {
                 pending.internet.disconnected(peer_id);
                 pending.ledger_peers.remove(&peer_id);
@@ -1443,6 +1439,7 @@ fn handle_swarm_event(
 
         SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
             peer_id,
+            connection_id,
             info,
             ..
         })) => {
@@ -1450,6 +1447,18 @@ fn handle_swarm_event(
                 .protocols
                 .iter()
                 .any(|protocol| *protocol == behaviour::PRIVATE_DHT_PROTOCOL);
+            // A relay can dial the phone first. The relay client reuses that
+            // authenticated connection. For the reservation use only a direct
+            // listen address on the IP of this particular inbound connection.
+            // Never persist a self-reported endpoint as verified.
+            let route = pending.outbound_addresses.get(&peer_id).cloned().or_else(|| {
+                let remote = pending.inbound_routes.get(&connection_id)?;
+                info.listen_addrs.iter().take(16).find_map(|addr| {
+                    if remote.iter().next() != addr.iter().next() { return None; }
+                    let endpoint = addr.clone().with_p2p(peer_id).ok()?;
+                    bootstrap::direct(&endpoint, false).map(|_| endpoint)
+                })
+            });
             if speaks_our_dht {
                 for addr in info.listen_addrs.into_iter().take(16) {
                     if !is_publishable(&addr) { continue; }
@@ -1463,14 +1472,14 @@ fn handle_swarm_event(
             let supports_chain_sync = info.protocols.contains(&ledger::CHAIN_SYNC_PROTOCOL);
             let supports_circuits = info.protocols.iter().any(|p| p.as_ref() == "/libp2p/circuit/relay/0.2.0/hop");
             if speaks_our_dht && supports_circuits {
-                if let Some(address) = pending.outbound_addresses.get(&peer_id) {
+                if let Some(address) = route.as_ref() {
                     pending.internet.remember_relay(peer_id, address);
                 }
             }
             if speaks_our_dht && supports_chain_sync && supports_circuits && pending.circuit_listener.is_none()
                 && swarm.behaviour().circuit_relay.as_ref().is_none()
             {
-                if let Some(address) = pending.outbound_addresses.get(&peer_id).cloned() {
+                if let Some(address) = route {
                     if let Ok(relay_address) = address.with_p2p(peer_id) {
                         match swarm.listen_on(relay_address.with(Protocol::P2pCircuit)) {
                             Ok(listener) => { pending.circuit_listener = Some(listener); }
@@ -1513,6 +1522,10 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::Behaviour(BehaviourEvent::LedgerGossip(gossip_event)) => {
+            if let gossipsub::Event::Message { propagation_source, message, .. } = &gossip_event {
+                let cost = 1 + (message.data.len() / 4096) as u32;
+                if !pending.limits.allow(*propagation_source, cost) { return; }
+            }
             if let gossipsub::Event::Subscribed { topic, .. } = &gossip_event {
                 if *topic == ledger::txs_topic().hash() {
                     if let Some(tx) = pending.latest_claim.as_ref().and_then(|id| mempool.get(id)) {
@@ -1963,7 +1976,7 @@ fn handle_mix_event(
                             // their own stamp/timestamp were valid before
                             // ever sending.
                             if mailbox::validate(&deposit, mailbox::now_unix()).is_ok() {
-                                // Replicate into the public DHT before
+                                // Replicate into the Spirit DHT before
                                 // `accept` consumes `deposit` — this
                                 // node's own local `MailboxStore` stays
                                 // the primary copy either way; the DHT

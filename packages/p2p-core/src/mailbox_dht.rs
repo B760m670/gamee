@@ -4,7 +4,7 @@
 //! whichever relay `mix.rs`'s deterministic final-hop routing landed it
 //! on (`MailboxStore::accept`, untouched by this module); what's added
 //! here is that the same relay *also* replicates the envelope into the
-//! public DHT (`kad::Behaviour`, the same one `rendezvous.rs`/
+//! Spirit DHT (`kad::Behaviour`, the same one `rendezvous.rs`/
 //! `contact_card.rs`/`avatar_pointer.rs`/`username.rs` already use) under
 //! one of a small, fixed number of per-tag slots — so a recipient whose
 //! mix-routed retrieval query can't currently reach that one relay (it's

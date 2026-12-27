@@ -1,4 +1,4 @@
-//! Namespacing for `@username` claims in the same public DHT the address
+//! Namespacing for `@username` claims in the same Spirit DHT the address
 //! rendezvous mechanism uses (see `rendezvous.rs`) — a username claim is
 //! just another kind of record, published/looked-up the same way, under
 //! its own key prefix so it can never collide with an address record or

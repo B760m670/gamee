@@ -102,9 +102,9 @@ pub struct FfiP2pNode {
 #[uniffi::export]
 impl FfiP2pNode {
     /// Starts a node using `identity_seed` — the same 32-byte seed as
-    /// `FfiIdentity::secret_bytes()` — and joins the public IPFS DHT for
-    /// global reachability (see `spiritchat_p2p_core::bootstrap`).
-    /// `ledger_data_dir` is a real, writable, per-identity directory for
+    /// `FfiIdentity::secret_bytes()` — and joins the scoped DHT via saved
+    /// peers, manual bootstrap addresses or local discovery.
+    /// `ledger_data_dir` is a writable file path in a per-identity directory for
     /// the `@username` ledger's on-disk database — the first state this
     /// crate persists directly rather than leaving to the app (see
     /// `spiritchat_p2p_core::P2pNode::spawn`'s doc comment); the caller
@@ -267,7 +267,7 @@ impl FfiP2pNode {
     }
 
     /// Publishes this node's own current avatar content id into the
-    /// public DHT, keyed by its own peer id — the pointer, not the avatar
+    /// Spirit DHT, keyed by its own peer id — the pointer, not the avatar
     /// bytes themselves (those still need a live connection via
     /// `fetch_blob`, same as before). Re-run periodically (DHT records
     /// expire) and whenever the avatar changes. Answered by an

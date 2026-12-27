@@ -2,11 +2,14 @@ package org.spirit.node
 
 import android.app.*
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.util.AtomicFile
 import java.io.File
 import java.security.SecureRandom
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.spiritchat_crypto_core_ffi.FfiP2pNode
@@ -49,7 +52,7 @@ class NodeService : Service() {
             state.value = Snapshot("Запуск…", running = true)
             worker = scope.launch {
                 try {
-                    exclusive.withLock { operate() }
+                    exclusive.withLock { watchNetwork() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
@@ -79,6 +82,30 @@ class NodeService : Service() {
         }
         check(file.readFully().contentEquals(bytes)) { "Не удалось сохранить ключ" }
         return bytes
+    }
+
+    // Android can deny wildcard listeners. On a Wi-Fi / cellular switch
+    // concrete bindings must follow the interface, including after Doze.
+    private suspend fun watchNetwork() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val link = MutableStateFlow(manager.activeNetwork)
+        val changes = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { link.value = network }
+            override fun onLost(network: Network) { link.compareAndSet(network, null) }
+        }
+        manager.registerDefaultNetworkCallback(changes)
+        try {
+            link.collectLatest { network ->
+                if (network == null) {
+                    state.value = Snapshot("Ожидание сети", running = true)
+                } else {
+                    state.value = Snapshot("Запуск…", running = true)
+                    operate()
+                }
+            }
+        } finally {
+            manager.unregisterNetworkCallback(changes)
+        }
     }
 
     private suspend fun operate() = coroutineScope {
@@ -123,8 +150,19 @@ class NodeService : Service() {
                 withContext(NonCancellable) { announce.join() }
             }
         } finally {
-            runCatching { node.shutdown() }
-            node.close()
+            // Do not reopen redb for the new link until the previous
+            // swarm has drained its events and released its file handles.
+            withContext(NonCancellable) {
+                try {
+                    if (runCatching { node.shutdown() }.isSuccess) {
+                        withTimeoutOrNull(5_000) {
+                            while (node.nextEvent() != null) { /* drain */ }
+                        }
+                    }
+                } finally {
+                    node.close()
+                }
+            }
         }
     }
 

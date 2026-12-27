@@ -51,8 +51,8 @@ impl NameSearch {
     }
 }
 
-// A SHA2-256 multihash compatible with the public provider protocol. The
-// namespace prevents aliasing an IPFS file. A guessed username can be
+// Preserve the existing provider multihash and namespace for migration.
+// A guessed username can be
 // tested against this value, so this is strictly opt-in.
 fn key(kind: &str, value: &str) -> RecordKey {
     let digest = Sha256::digest(format!("/spiritchat/online/1/{kind}/{value}"));
@@ -69,7 +69,7 @@ fn valid_name(s: &str) -> bool {
 
 impl Discovery {
     pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr) {
-        // Only use authenticated, directly dialed HOP peers. In particular,
+        // Only use authenticated HOP peers on the observed direct IP. In particular,
         // never dial an IP that an unrelated peer supplied in Identify.
         if self.candidates.iter().any(|(p, _)| *p == peer) {
             return;
