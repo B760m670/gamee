@@ -101,11 +101,36 @@ jobs:
           fi
           command -v cargo-ndk || cargo install cargo-ndk --locked
           bash apps/mobile/ios/scripts/build-android-native.sh
-      - run: bash apps/android/gradlew -p apps/spirit-node-android --no-daemon assembleDebug
+      - name: Check out 0.1 for upgrade test
+        uses: actions/checkout@v4
+        with:
+          ref: 5aadeeb92858ece98bacf5b27f65766602bcfc57
+          persist-credentials: false
+          path: baseline
+          sparse-checkout: apps/spirit-node-android
+      - name: Build unsigned operator and prepare disposable upgrade pair
+        run: |
+          set -euo pipefail
+          python3 -m pip install zxing-cpp Pillow
+          mkdir -p baseline/apps/mobile/ios/modules/spiritchat-crypto-core/android
+          ln -s "$PWD/apps/mobile/ios/modules/spiritchat-crypto-core/android/generated" baseline/apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
+          for dir in baseline/apps/spirit-node-android apps/spirit-node-android; do
+            bash apps/android/gradlew -p "$dir" assembleRelease
+          done
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storepass android -keypass android -alias ci -keyalg RSA -keysize 3072 -validity 10 -dname "CN=Operator emulator"
+          sign_for_emulator() {
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:android --out "$2" "$1"
+            "$tools/apksigner" verify --verbose "$2"
+            "$tools/aapt" dump badging "$2" | grep "^package: name='org.spirit.node.preview'"
+          }
+          sign_for_emulator baseline/apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk before.apk
+          sign_for_emulator apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk after.apk
+          rm "$RUNNER_TEMP/test.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: spirit-node-android-preview
-          path: apps/spirit-node-android/build/outputs/apk/debug/*.apk
+          name: spirit-node-android-unsigned
+          path: apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
       - name: Allow emulator access to KVM
         run: |

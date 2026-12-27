@@ -16,7 +16,8 @@ import uniffi.spiritchat_crypto_core_ffi.FfiP2pNode
 import uniffi.spiritchat_crypto_core_ffi.FfiP2pEvent as Event
 
 class NodeService : Service() {
-    data class Snapshot(val status: String, val details: String = "", val running: Boolean = false)
+    data class Snapshot(val status: String, val details: String = "", val running: Boolean = false,
+                        val endpoints: List<String> = emptyList())
     companion object {
         val state = MutableStateFlow(Snapshot("Остановлен"))
         private val exclusive = Mutex()
@@ -141,9 +142,12 @@ class NodeService : Service() {
                         else -> continue
                     }
                     ensureActive()
-                    val list = addresses.joinToString("\n\n") { "$it/p2p/$id" }
+                    val list = addresses.filter { it.startsWith("/ip4/") || it.startsWith("/ip6/") }
+                        .filterNot { it.startsWith("/ip6/fe80:") || it.startsWith("/ip4/169.254.") }
+                        .map { "$it/p2p/$id" }
+                        .sortedBy { (if (localOnly(it)) 2 else 0) + (if ("/tcp/" in it) 0 else 1) }
                     state.value = Snapshot(if (addresses.isEmpty()) "Ожидание сети" else "Узел работает",
-                        "Соединений  ${peers.size}     Высота цепочки  $height\n\nАдреса для подключения\n\n$list", true)
+                        "Соединений  ${peers.size}     Высота цепочки  $height\n\nPeer ID\n$id", true, list)
                 }
             } finally {
                 announce.cancel()

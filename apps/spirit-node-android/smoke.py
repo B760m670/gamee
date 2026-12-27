@@ -3,6 +3,9 @@ from pathlib import Path
 import re
 import sys
 import subprocess
+import io
+import zxingcpp
+from PIL import Image
 import time
 import xml.etree.ElementTree as ET
 
@@ -16,7 +19,7 @@ def adb(*args):
     return subprocess.check_output(["adb", *map(str, args)], text=True, timeout=50)
 
 
-def screen(text, tap=False):
+def screen(text, tap=False, pattern=None):
     path = "/data/local/tmp/spirit-node-ui.xml"
     for attempt in range(18):
         try:
@@ -35,7 +38,13 @@ def screen(text, tap=False):
         for item in ui.iter("node"):
             if item.get("package") != app or item.get("enabled") != "true":
                 continue
-            if item.get("text", "").casefold() == text.casefold():
+            value = item.get("text", "")
+            if pattern and (match := re.search(pattern, value)):
+                if tap:
+                    x, y, x2, y2 = map(int, re.findall(r"\d+", item.get("bounds")))
+                    adb("shell", "input", "tap", (x+x2)//2, (y+y2)//2)
+                return match.group()
+            if value.casefold() == text.casefold():
                 x, y, x2, y2 = map(int, re.findall(r"\d+", item.get("bounds")))
                 if x2 <= x or y2 <= y:
                     continue
@@ -43,7 +52,7 @@ def screen(text, tap=False):
                     adb("shell", "input", "tap", (x+x2)//2, (y+y2)//2)
                 print("Observed", text, flush=True)
                 return
-        if tap:
+        if tap or pattern:
             adb("shell", "input", "swipe", "500", "1200", "500", "550", "400")
         else:
             adb("shell", "input", "swipe", "500", "500", "500", "1300", "400")
@@ -51,15 +60,39 @@ def screen(text, tap=False):
     raise AssertionError(text)
 
 
-apk = next(Path(__file__).parent.glob("build/outputs/apk/debug/*.apk"))
-print(adb("install", str(apk)))
-adb("shell", "pm", "grant", app, "android.permission.POST_NOTIFICATIONS")
+if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1" or adb("shell", "pm", "list", "packages", app).strip():
+    raise RuntimeError("Run only on a fresh emulator")
+
+root = Path(__file__).resolve().parents[2]
 launch = ("shell", "am", "start", "-W", "-n", app + "/org.spirit.node.MainActivity")
-try:
+peer = r"12D3Koo[1-9A-HJ-NP-Za-km-z]{45}"
+
+
+def start():
     adb("shell", "wm", "dismiss-keyguard")
     print(adb(*launch), flush=True)
     screen("Запустить узел", True)
     screen("Узел работает")
+    return screen("identity", pattern=peer)
+
+
+try:
+    print(adb("install", root / "before.apk"))
+    adb("shell", "pm", "grant", app, "android.permission.POST_NOTIFICATIONS")
+    identity = start()
+    screen("Остановить узел", True)
+    screen("Остановлен")
+    print(adb("install", "-r", root / "after.apk"))
+    assert start() == identity, "Peer ID changed after in-place upgrade"
+    print("Peer ID preserved after update", flush=True)
+    screen("QR-код и адрес узла", True)
+    screen("address", True, r"/ip[46]/")
+    screen("Скопировать")
+    png = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+    result = zxingcpp.read_barcode(Image.open(io.BytesIO(png)))
+    assert result and result.text.startswith("/ip") and result.text.endswith("/p2p/" + identity)
+    print("Verified operator QR code", flush=True)
+    screen("Скопировать", True)
     adb("shell", "input", "keyevent", "HOME")
     time.sleep(4)
     dump = adb("shell", "dumpsys", "activity", "services", app)

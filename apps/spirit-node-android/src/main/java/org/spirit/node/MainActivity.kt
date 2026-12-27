@@ -1,6 +1,12 @@
 package org.spirit.node
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Bitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -10,6 +16,9 @@ import android.view.WindowInsets
 import android.widget.*
 import kotlinx.coroutines.*
 
+internal fun localOnly(addr: String) =
+    addr.startsWith("/ip4/127.") || addr.startsWith("/ip6/::1/")
+
 class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     override fun onCreate(state: Bundle?) {
@@ -18,6 +27,7 @@ class MainActivity : Activity() {
         val pad = (20 * resources.displayMetrics.density).toInt()
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
             setPadding(pad, pad, pad, pad)
         }
         val scroll = ScrollView(this).apply {
@@ -40,6 +50,7 @@ class MainActivity : Activity() {
             setTextColor(if (size > 15) Color.WHITE else Color.rgb(188, 201, 218))
         })
         label("Spirit Node", 30f)
+        label("Версия " + packageManager.getPackageInfo(packageName, 0).versionName, 14f)
         val status = label("Остановлен", 18f)
         label("Узел помогает находить участников, пересылает трафик, хранит зашифрованные сообщения и проверяет цепочку. Другие узлы видят ваш адрес. Учитывайте расход батареи и трафика.", 14f)
         label("Порт TCP и QUIC", 16f)
@@ -84,16 +95,69 @@ class MainActivity : Activity() {
             text = "Остановить узел"
             setOnClickListener { stopService(Intent(this@MainActivity, NodeService::class.java)) }
         })
+        val share = row(Button(this).apply {
+            text = "QR-код и адрес узла"
+            visibility = View.GONE
+            setOnClickListener {
+                val addresses = NodeService.state.value.endpoints
+                if (addresses.isEmpty()) return@setOnClickListener
+                val labels = addresses.map {
+                    val kind = if (localOnly(it)) "Только этот телефон" else "Сетевой адрес"
+                    val transport = if ("/tcp/" in it) "TCP" else "QUIC"
+                    "$kind · $transport\n" + it.substringBefore("/p2p/")
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("Выберите адрес")
+                    .setItems(labels.toTypedArray()) { _, index -> showAddress(addresses[index]) }
+                    .setNegativeButton("Отмена", null).show()
+            }
+        })
         val details = label("", 14f).apply { setTextIsSelectable(true) }
         scope.launch {
             NodeService.state.collect { current ->
                 status.text = current.status
                 details.text = current.details
+                share.visibility = if (current.endpoints.isEmpty()) View.GONE else View.VISIBLE
                 stop.isEnabled = current.running
                 for (v in listOf(start, port, seeds, mdns)) v.isEnabled = !current.running
             }
         }
     }
+    private fun showAddress(address: String) {
+        val size = 512
+        val matrix = QRCodeWriter().encode(address, BarcodeFormat.QR_CODE, size, size)
+        val pixels = IntArray(size * size) { i ->
+            if (matrix[i % size, i / size]) Color.BLACK else Color.WHITE
+        }
+        val bitmap = Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            addView(ImageView(this@MainActivity).apply {
+                setImageBitmap(bitmap)
+                contentDescription = "QR-код адреса Spirit Node"
+                adjustViewBounds = true
+                maxHeight = pad * 13
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(TextView(this@MainActivity).apply {
+                text = if (localOnly(address)) "Подключение только с этого телефона."
+                    else "Передавайте адрес доверенным людям. Для подключения из другой сети нужен доступный извне IP и порт."
+            })
+            addView(TextView(this@MainActivity).apply {
+                setPadding(0, pad / 2, 0, 0)
+                text = address
+                setTextIsSelectable(true)
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Адрес Spirit Node")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Скопировать") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Spirit Node", address))
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Адрес скопирован", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Закрыть", null).show()
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
