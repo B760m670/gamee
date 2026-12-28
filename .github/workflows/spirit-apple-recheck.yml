@@ -1,0 +1,24 @@
+name: Check mobile discovery on the iOS archive image
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths: ['.github/workflows/spirit-apple-recheck.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: f493f926bd09b278326a2de437c8a10c52ff6fc2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: cargo check --locked --lib --manifest-path packages/crypto-core-ffi/Cargo.toml --target aarch64-apple-ios
+      - run: swiftc -frontend -parse apps/mobile/ios/modules/spiritchat-crypto-core/ios/*.swift
+      - run: xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.4 -typecheck apps/mobile/ios/modules/spiritchat-crypto-core/ios/SpiritLan.swift
