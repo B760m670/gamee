@@ -497,6 +497,9 @@ struct Pending {
     // Only the first, directed attempt can start a public lookup on failure.
     // In particular, never turn a failed provider attempt into a lookup loop.
     directed_dials: HashMap<libp2p::swarm::ConnectionId, PeerId>,
+    // At most one explicit circuit race per destination, even when a
+    // Kademlia lookup is already dialing a stale direct address.
+    circuit_dials: HashMap<libp2p::swarm::ConnectionId, PeerId>,
     circuit_listener: Option<libp2p::core::transport::ListenerId>,
     outbound_addresses: HashMap<PeerId, Multiaddr>,
     inbound_routes: HashMap<libp2p::swarm::ConnectionId, Multiaddr>,
@@ -1067,10 +1070,7 @@ fn handle_command(
                     dial_directed(swarm, pending, peer, vec![address], events);
                     return;
                 }
-                if !pending.resolve_for_dial.values().any(|&active| active == peer) {
-                    let query = swarm.behaviour_mut().kad.get_record(rendezvous::record_key_for(&peer));
-                    pending.resolve_for_dial.insert(query, peer);
-                }
+                resolve_dial_routes(swarm, pending, peer);
             } else if invitation.is_some() {
                 dial_directed(swarm, pending, peer, known_addresses, events);
             } else {
@@ -1397,6 +1397,7 @@ fn handle_swarm_event(
         // was already connected to.
         SwarmEvent::ConnectionEstablished { peer_id, connection_id, num_established, endpoint, .. } => {
             pending.directed_dials.remove(&connection_id);
+            pending.circuit_dials.remove(&connection_id);
             if !endpoint.is_relayed() {
                 match endpoint {
                     libp2p::core::ConnectedPoint::Dialer { address, .. } => {
@@ -1438,7 +1439,14 @@ fn handle_swarm_event(
         }
 
         SwarmEvent::OutgoingConnectionError { peer_id, connection_id, error, .. } => {
-            if let Some(peer) = pending.directed_dials.remove(&connection_id) {
+            let directed = pending.circuit_dials.remove(&connection_id)
+                .or_else(|| pending.directed_dials.remove(&connection_id));
+            if peer_id.or(directed).is_some_and(|peer| {
+                pending.circuit_dials.values().chain(pending.directed_dials.values()).any(|&id| id == peer)
+            }) {
+                return;
+            }
+            if let Some(peer) = directed {
                 if !swarm.is_connected(&peer) && pending.internet.find_peer(swarm, peer) {
                     return;
                 }
@@ -1653,6 +1661,15 @@ fn handle_provider_event(
     }
 }
 
+fn resolve_dial_routes(swarm: &mut Swarm<Behaviour>, pending: &mut Pending, peer: PeerId) {
+    if !pending.resolve_for_dial.values().any(|&active| active == peer)
+        && !pending.circuit_dials.values().any(|&active| active == peer)
+    {
+        let query = swarm.behaviour_mut().kad.get_record(rendezvous::record_key_for(&peer));
+        pending.resolve_for_dial.insert(query, peer);
+    }
+}
+
 fn dial_directed(
     swarm: &mut Swarm<Behaviour>,
     pending: &mut Pending,
@@ -1678,10 +1695,25 @@ fn dial_directed(
             (false, _) => 2,
         }
     });
-    let options = libp2p::swarm::dial_opts::DialOpts::peer_id(peer).addresses(addresses).build();
+    use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
+    let has_circuit = addresses.iter().any(|a| a.iter().any(|p| p == Protocol::P2pCircuit));
+    if pending.circuit_dials.values().any(|&p| p == peer) {
+        return;
+    }
+    // Kademlia may be trying an unroutable direct QUIC address already.
+    // The default DisconnectedAndNotDialing would discard the fresh route.
+    let opts = DialOpts::peer_id(peer);
+    let options = if has_circuit {
+        opts.condition(PeerCondition::Disconnected)
+    } else {
+        opts
+    }.addresses(addresses).build();
     let id = options.connection_id();
     match swarm.dial(options) {
-        Ok(()) => { pending.directed_dials.insert(id, peer); }
+        Ok(()) => {
+            if has_circuit { pending.circuit_dials.insert(id, peer); }
+            else { pending.directed_dials.insert(id, peer); }
+        }
         Err(libp2p::swarm::DialError::DialPeerConditionFalse(_)) => {}
         Err(error) => {
             if !pending.internet.find_peer(swarm, peer) {

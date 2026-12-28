@@ -374,6 +374,7 @@ pub(super) fn on_query(
         return false;
     };
     let mut refresh = Vec::new();
+    let mut resolve = Vec::new();
     if let QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders {
         providers, ..
     })) = result
@@ -402,7 +403,12 @@ pub(super) fn on_query(
                     refresh.push(peer);
                 }
             } else {
-                // Use the provider's addresses while the query is still live.
+                // Use the live provider addresses. A name lookup can also
+                // resolve the current circuit. A peer lookup is already
+                // the fallback, so never start another resolution from it.
+                if lookup.target.is_none() {
+                    resolve.push(peer);
+                }
                 dial_peer(swarm, peer, vec![], events);
             }
         }
@@ -415,6 +421,9 @@ pub(super) fn on_query(
                 }
             }
         }
+    }
+    for peer in resolve {
+        resolve_dial_routes(swarm, pending, peer);
     }
     for peer in refresh {
         request_chain_sync(swarm, pending, peer);

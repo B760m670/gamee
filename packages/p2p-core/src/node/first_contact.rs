@@ -180,6 +180,10 @@ async fn wss_fallback_validates_tls_and_delivers_encrypted_first_contact() {
     let alice_id = IdentityKeyPair::generate(&mut OsRng);
     let mut alice = phone_with_tls(&alice_id, dirs[3].path(), Some(tls));
     let peer = bob.local_peer_id();
+    // Model a pending direct dial from Kademlia. A newly resolved circuit
+    // must not be discarded just because the silent socket is still open.
+    let silent = Multiaddr::from(ip).with(Protocol::Tcp(blackhole.local_addr().unwrap().port()));
+    alice.command(Command::Dial { peer, known_addresses: vec![silent] }).unwrap();
     alice.command(Command::Dial { peer, known_addresses: vec![path] }).unwrap();
     wait_for(&mut alice, "WSS circuit only", |e| {
         matches!(e, P2pEvent::PeerConnected(id) if id == peer).then_some(())
