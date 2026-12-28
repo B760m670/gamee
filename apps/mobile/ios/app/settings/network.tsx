@@ -1,3 +1,4 @@
+import { confirmDiscovery } from '../../utils/discoveryConsent'
 import { useEffect, useState } from 'react'
 import { Alert, Switch, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -93,6 +94,7 @@ export default function NetworkScreen() {
   const network = useAccountNetwork(s => s)
   const { connectedPeers, ledgerPeers, knownMixRelays, locallyDiscovered, chainHeight, syncedAt,
     lastSyncFailure, lastDialFailure } = network
+  const [advanced, setAdvanced] = useState(false)
   const [relayAddress, setRelayAddress] = useState('')
   const [dialMessage, setDialMessage] = useState<string | null>(null)
   const [requestedPeer, setRequestedPeer] = useState<string | null>(null)
@@ -127,9 +129,7 @@ export default function NetworkScreen() {
   }
   function toggleDiscovery(enabled: boolean) {
     if (!enabled) return setDiscovery(false)
-    Alert.alert('Обнаружение через интернет',
-      'Участники сети Spirit могут связать ваш Peer ID с маршрутом и угадать ваше имя. Нажатие «Поиск» на клавиатуре или «Искать через интернет» отправит запрос в сеть Spirit. Ретранслятор видит адреса и факт связи. Текст сообщений зашифрован. Записи могут сохраняться после отключения.',
-      [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => setDiscovery(true) }])
+    confirmDiscovery(() => setDiscovery(true))
   }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -212,7 +212,24 @@ export default function NetworkScreen() {
           <Text style={s.hint}>{copy.detail}</Text>
         </Section>
 
-        {peerId && <EntryPoints key={peerId} peerId={peerId} />}
+        <Section title="Автоматическое подключение">
+          <Text style={s.rowValue}>{
+            !snapshot.ready ? 'Ожидаем запуск' : syncPeer ? 'Есть связь с сетью Spirit'
+            : connectedPeers.length ? 'Проверяем совместимость устройств' : 'Ищем соседние и знакомые устройства'
+          }</Text>
+          <Text style={s.hint}>SpiritChat подключается самостоятельно. Отдельное приложение Spirit Node нужно только тем, кто хочет поддерживать сеть.</Text>
+          {internetEnabled && network.directory !== 'idle' && <Text style={s.hint}>{
+            network.directory === 'loading' ? 'Проверяем дополнительные адреса…' :
+            network.directory === 'empty' ? 'В общем списке пока нет узлов. Поиск рядом и по сохранённым адресам продолжается.' :
+            network.directory === 'ready' ? 'Получены дополнительные адреса. Доступность проверяется при подключении.' :
+            'Общий список временно недоступен. Повторим автоматически.'
+          }</Text>}
+          <Pressable onPress={() => setAdvanced(v => !v)} accessibilityRole="button" accessibilityState={{ expanded: advanced }}>
+            <Text style={s.connectLabel}>{advanced ? 'Скрыть ручную настройку' : 'Ручная настройка'}</Text>
+          </Pressable>
+        </Section>
+
+        {advanced && peerId && <EntryPoints key={peerId} peerId={peerId} />}
 
         <Section title="Разные сети и LTE">
           <View style={s.row}>
@@ -222,9 +239,9 @@ export default function NetworkScreen() {
           <Text style={s.hint}>
             {internetEnabled
               ? invitationRoute(snapshot.listenAddresses, peerId)
-                ? 'Маршрут получен. Покажите свежий QR-код собеседнику. Оставьте SpiritChat открытым на обоих устройствах.'
+                ? 'Есть маршрут для связи. Для поиска по имени дождитесь синхронизации реестра.'
                 : reachability.kind === 'relayed'
-                  ? 'Адрес этого ретранслятора не подходит для интернет-QR. Можно поделиться только ключом аккаунта.'
+                  ? 'Есть резервирование у ретранслятора. Вход из другой сети пока не подтверждён.'
                   : 'Ищем доступный ретранслятор. Пока маршрут не получен, связь через разные сети может не работать.'
               : 'Для поиска по имени через разные сети включите обнаружение на обоих устройствах. Настройка сохраняется отдельно для каждого аккаунта.'}
           </Text>
@@ -291,7 +308,7 @@ export default function NetworkScreen() {
           </Section>
         ) : null}
 
-        <Section title="Подключить известный узел">
+        {advanced && <Section title="Подключить известный узел">
           <Text style={s.hint}>Введите адрес ноды SpiritChat, если автоматическое обнаружение не сработало.</Text>
           <TextInput
             accessibilityLabel="Адрес ноды SpiritChat"
@@ -314,7 +331,7 @@ export default function NetworkScreen() {
               : lastDialFailure?.peerId === requestedPeer ? lastDialFailure.reason
               : 'Ожидаем соединения с узлом.'
           }</Text> : null}
-        </Section>
+        </Section>}
 
         {lastDialFailure ? (
           <Section title="Последняя неудачная попытка">
@@ -385,7 +402,7 @@ function EntryPoints({ peerId }: { peerId: string }) {
     }
   }
   return <Section title="Узлы входа">
-    <Text style={s.hint}>Добавьте адреса независимых узлов по одному на строку. Каждый узел видит ваш IP и Peer ID. Без адресов доступны поиск в локальной сети и ранее найденные узлы.</Text>
+    <Text style={s.hint}>Добавьте адреса независимых узлов по одному на строку. Каждый узел видит ваш IP и Peer ID. Если указаны свои узлы, дополнительный список с GitHub не запрашивается.</Text>
     <TextInput multiline autoCapitalize="none" autoCorrect={false} value={draft} editable={loaded}
       accessibilityLabel="Адреса узлов входа" placeholder="/ip4/…/tcp/…/p2p/…" placeholderTextColor="#94949c"
       onChangeText={v => { setDraft(v); setStatus('') }} style={[s.addressInput, { minHeight: 68, fontSize: 14 }]} />

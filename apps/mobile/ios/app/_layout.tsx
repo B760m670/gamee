@@ -1,3 +1,4 @@
+import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
 import { AndroidUpdates } from '../components/AndroidUpdates'
 import { Component, useEffect } from 'react'
 import { View, Text, ScrollView } from 'react-native'
@@ -76,6 +77,7 @@ export default function RootLayout() {
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
   const username = useProfileStore(s => s.username)
+  useOperatorDiscovery(fingerprint, peerId)
   useEffect(() => watchUsername(fingerprint), [fingerprint, peerId])
   useEffect(() => {
     if (!fingerprint || !peerId) return

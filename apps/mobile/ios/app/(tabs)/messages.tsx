@@ -8,8 +8,9 @@ import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { validateUsername } from '../../utils/username'
 import { linkKey, linkRoute } from '../../utils/contactLink'
-import { findInternetUsername } from '../../modules/spiritchat-crypto-core'
-import { useAccountNetwork } from '../../store/network'
+import { confirmDiscovery } from '../../utils/discoveryConsent'
+import { configureInternet, findInternetUsername } from '../../modules/spiritchat-crypto-core'
+import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { QrCodeModal } from '../../components/QrCodeModal'
 import { UserListItem } from '../../components/UserListItem'
 import { ConversationRow } from '../../components/ConversationRow'
@@ -94,7 +95,19 @@ export default function ChatsScreen() {
   function submitSearch() {
     Keyboard.dismiss()
     if (isContactLink) return inspectContact()
-    if (!discoverable || !myPeerId || checking || validateUsername(term) || rawResults.length) return
+    if (!myPeerId || checking || validateUsername(term) || rawResults.length) return
+    if (!discoverable) {
+      confirmDiscovery(() => {
+        const profile = useProfileStore.getState()
+        if (profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
+        try {
+          configureInternet(myPeerId, true, profile.username)
+          useNetworkStore.getState().setInternet(myFingerprint, true)
+          findInternetUsername(myPeerId, term)
+        } catch { Alert.alert('Узел пока недоступен', 'Повторите поиск после запуска узла.') }
+      })
+      return
+    }
     try { findInternetUsername(myPeerId, term) }
     catch { Alert.alert('Не удалось начать поиск', 'Проверьте состояние узла в разделе «Сеть».') }
   }
@@ -243,7 +256,11 @@ export default function ChatsScreen() {
                   {searchStages[stage] ?? 'Кнопка поиска отправляет запрос в публичную сеть. По запросу можно угадать имя.'}
                 </Text>
               </>
-            ) : <Text style={s.hintSubtext}>Для поиска через LTE включите обнаружение через интернет в разделе «Сеть».</Text>}
+            ) : (
+              <Pressable onPress={submitSearch} disabled={!myPeerId} accessibilityRole="button">
+                <Text style={s.linkText}>Включить поиск через интернет</Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => router.push('/settings/network')} hitSlop={12}>
               <Text style={s.linkText}>Проверить синхронизацию</Text>
             </Pressable>

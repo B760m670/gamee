@@ -83,7 +83,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/crypto-core-ffi/target
-          key: rust-expo-android-${{ runner.os }}-${{ hashFiles('packages/*/src/**/*.rs', 'packages/*/Cargo.toml') }}
+          key: rust-expo-android-${{ runner.os }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/*/src/**/*.rs', 'packages/*/Cargo.toml') }}
           restore-keys: |
             rust-expo-android-${{ runner.os }}-
 

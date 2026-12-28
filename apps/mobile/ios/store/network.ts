@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import type { P2pEvent } from '../modules/spiritchat-crypto-core'
 import { useProfileStore } from './profile'
+import type { DirectoryState } from '../utils/operatorDirectory'
 
 interface NetworkSnapshot {
+  directory: DirectoryState
   internetEnabled: boolean
   search: { username: string; stage: string } | null
   reservationError: string | null
@@ -18,6 +20,7 @@ interface NetworkSnapshot {
 }
 
 const EMPTY: NetworkSnapshot = {
+  directory: 'idle',
   internetEnabled: false,
   search: null,
   reservationError: null,
@@ -77,12 +80,18 @@ function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnap
 
 interface NetworkState {
   accounts: Record<string, NetworkSnapshot>
+  setDirectory: (account: string, state: DirectoryState) => void
   setInternet: (account: string, enabled: boolean) => void
   handleEvent: (event: P2pEvent) => void
 }
 
 export const useNetworkStore = create<NetworkState>((set) => ({
   accounts: {},
+  setDirectory: (account, directory) => set(state => ({
+    accounts: { ...state.accounts, [account]: {
+      ...(state.accounts[account] ?? EMPTY), directory,
+    } },
+  })),
   setInternet: (account, enabled) => set(state => ({
     accounts: { ...state.accounts, [account]: {
       ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, reservationError: null, search: null,

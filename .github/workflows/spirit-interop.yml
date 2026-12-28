@@ -33,6 +33,7 @@ jobs:
         working-directory: apps/mobile/ios
         run: |
           node scripts/node-address.test.mjs
+          node scripts/operator-directory.test.mjs
           node scripts/contact-link.test.mjs
           node scripts/check-android.mjs
       - uses: dtolnay/rust-toolchain@stable

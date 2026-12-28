@@ -75,7 +75,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/crypto-core-ffi/target
-          key: rust-crypto-core-ffi-android-${{ runner.os }}-${{ hashFiles('packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml') }}
+          key: rust-crypto-core-ffi-android-${{ runner.os }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml') }}
           restore-keys: |
             rust-crypto-core-ffi-android-${{ runner.os }}-
 

@@ -1,7 +1,7 @@
 name: SpiritChat Android preview
 on:
   push:
-    branches: [codex/spiritchat-android-dev]
+    branches: [codex/spiritchat-android-dev, codex/spirit-independent-network]
     paths:
       - 'apps/mobile/ios/**'
       - 'packages/**'
@@ -41,7 +41,7 @@ jobs:
         id: ffi
         with:
           path: apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
-          key: android-jni-v1-${{ env.NDK_VERSION }}-${{ hashFiles('packages/**/src/**/*.rs', 'packages/**/Cargo.*', 'packages/crypto-core-ffi/*.rs', 'apps/mobile/ios/scripts/build-android-native.sh') }}
+          key: android-jni-v1-${{ env.NDK_VERSION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/**/src/**/*.rs', 'packages/**/Cargo.*', 'packages/crypto-core-ffi/*.rs', 'apps/mobile/ios/scripts/build-android-native.sh') }}
       - uses: dtolnay/rust-toolchain@stable
         if: steps.ffi.outputs.cache-hit != 'true'
         with:

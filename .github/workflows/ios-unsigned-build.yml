@@ -121,7 +121,7 @@ jobs:
           # The deployment target is part of the key: it changes the code the
           # compiler emits, but no .rs file changes with it, so without this a
           # stale cache would silently keep slices built for the old minimum.
-          key: rust-crypto-core-ffi-ios-${{ runner.os }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
+          key: rust-crypto-core-ffi-ios-${{ runner.os }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
           restore-keys: |
             rust-crypto-core-ffi-ios-${{ runner.os }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-
 
@@ -185,7 +185,7 @@ jobs:
           # leaving every hashed file byte-identical, so without it an
           # app-store run could restore — and ship — a project configured for
           # the mining-enabled channel.
-          key: native-ios-project-${{ runner.os }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('apps/mobile/ios/package.json', 'apps/mobile/ios/app.json', 'apps/mobile/ios/modules/**/*.podspec', 'apps/mobile/ios/modules/**/expo-module.config.json', 'apps/mobile/ios/modules/**/*.swift', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
+          key: native-ios-project-${{ runner.os }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'apps/mobile/ios/package.json', 'apps/mobile/ios/app.json', 'apps/mobile/ios/modules/**/*.podspec', 'apps/mobile/ios/modules/**/expo-module.config.json', 'apps/mobile/ios/modules/**/*.swift', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
 
       - name: Prebuild native iOS project
         if: steps.native-project-cache.outputs.cache-hit != 'true'
