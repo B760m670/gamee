@@ -118,6 +118,10 @@ grep -q 'Sender verified username from ledger' "$work/sender.log"
 grep -q 'Recipient authenticated and decrypted first message' "$work/recipient.log"
 grep -q 'Sender decrypted reply' "$work/sender.log"
 if [[ $mode == wss ]]; then
+  if grep -q 'address announcement failed:' "$work/node.log"; then
+    echo "Operator published before it had a DHT route" >&2
+    exit 1
+  fi
   for role in sender recipient; do
     grep -q 'Verified WSS/443' "$work/$role.log"
   done

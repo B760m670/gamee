@@ -764,7 +764,7 @@ async fn run_event_loop(
     // `NewListenAddr`, and re-published into the DHT on the interval above
     // — see `announce_own_addresses`.
     let mut own_listen_addresses: Vec<Multiaddr> = Vec::new();
-    let mut address_announce_interval = tokio::time::interval(ADDRESS_ANNOUNCE_INTERVAL);
+    let mut last_address_publish: Option<Instant> = None;
     let mut address_publish_debounce = tokio::time::interval(ADDRESS_PUBLISH_DEBOUNCE);
     // Set when `own_listen_addresses` gains an entry, cleared once the
     // coalesced publish actually goes out.
@@ -891,6 +891,9 @@ async fn run_event_loop(
                 );
                 if joined && !private_dht_ready {
                     private_dht_ready = true;
+                    // Re-advertise after a partition, even if local interfaces
+                    // stayed unchanged while our previous peers disappeared.
+                    addresses_dirty = true;
                     let _ = swarm.behaviour_mut().kad.bootstrap();
                     let query_id = swarm.behaviour_mut().kad.get_providers(public_relay::provider_key());
                     pending.discover_public_relays.insert(query_id);
@@ -913,22 +916,16 @@ async fn run_event_loop(
                 }
             }
             _ = address_publish_debounce.tick() => {
-                // The coalesced publish for a burst of `NewListenAddr`.
-                // Gated on private DHT readiness because a put with no connected peer
-                // resolves to nothing; the flag stays set, so it goes out on
-                // a later tick once there is somewhere to put it.
-                if addresses_dirty && private_dht_ready {
+                // Inbound-only clients can complete Identify before the
+                // operator has a single dialable DHT neighbour. Keep the
+                // latest set pending until Kademlia has a route to publish to.
+                let renewal = last_address_publish.is_none_or(|t| t.elapsed() >= ADDRESS_ANNOUNCE_INTERVAL);
+                if (addresses_dirty || renewal) && private_dht_ready && pending.announce.is_empty()
+                    && swarm.behaviour_mut().kad.kbuckets().next().is_some()
+                {
                     announce_own_addresses(&mut swarm, &mut pending, &own_listen_addresses);
+                    last_address_publish = Some(Instant::now());
                     addresses_dirty = false;
-                }
-            }
-            _ = address_announce_interval.tick() => {
-                // A DHT record expires and the peers holding it churn, so
-                // the put on `NewListenAddr` alone would go stale. Skipped
-                // entirely until the DHT is actually reachable, since a
-                // put with no connected peer resolves to nothing.
-                if private_dht_ready {
-                    announce_own_addresses(&mut swarm, &mut pending, &own_listen_addresses);
                 }
             }
             _ = internet_tick.tick(), if pending.internet.enabled => {

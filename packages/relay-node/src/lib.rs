@@ -17,10 +17,6 @@ use spiritchat_p2p_core::{
 /// cadence, bounding a fresh peer's time-to-usable-relay to about one tick.
 const MIX_RELAY_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How often the current listen addresses are re-published to the DHT
-/// rendezvous record (records expire; same reason the app re-announces).
-const ADDRESS_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
 /// How many dial failures are printed in full before the log switches to
 /// periodic totals. Enough to diagnose a relay that cannot bootstrap —
 /// where the first failures are the whole story — without letting a
@@ -286,13 +282,11 @@ pub async fn run(legacy: bool) {
         log("mining disabled (--no-mine) — this relay won't confirm @username claims");
     }
 
-    let mut listen_addresses: Vec<Multiaddr> = Vec::new();
     // Counters behind the log rate limits — see the constants above.
     let mut dial_failures: u64 = 0;
     let mut peer_events: u64 = 0;
     let mut connected_peers: std::collections::HashSet<PeerId> = Default::default();
     let mut mix_announce_ticker = tokio::time::interval(MIX_RELAY_ANNOUNCE_INTERVAL);
-    let mut address_announce_ticker = tokio::time::interval(ADDRESS_ANNOUNCE_INTERVAL);
 
     loop {
         tokio::select! {
@@ -307,30 +301,13 @@ pub async fn run(legacy: bool) {
             _ = mix_announce_ticker.tick() => {
                 let _ = node.command(Command::AnnounceMixRelay);
             }
-            _ = address_announce_ticker.tick() => {
-                if !listen_addresses.is_empty() {
-                    let _ = node.command(Command::AnnounceAddresses { addresses: listen_addresses.clone() });
-                }
-            }
             event = node.next_event() => {
                 let Some(event) = event else {
                     log("event loop stopped — exiting");
                     return;
                 };
-                match &event {
-                    P2pEvent::ListeningOn(address) => {
-                        if !listen_addresses.contains(address) {
-                            listen_addresses.push(address.clone());
-                            let _ = node.command(Command::AnnounceAddresses { addresses: listen_addresses.clone() });
-                        }
-                    }
-                    // The steady-state hum (cover traffic, gossip) isn't
-                    // worth a log line each; connections, deposits, and
-                    // failures are what an operator actually watches for.
-                    P2pEvent::ListenAddressExpired(expired) => listen_addresses.retain(|a|a != expired),
-                    P2pEvent::PeerDiscoveredLocally(_) => {}
-                    _ => {}
-                }
+                // The swarm coalesces interface changes and republishes
+                // the complete current set after bootstrap and on renewal.
                 match event {
                     // Same reasoning as the dial failures: the first
                     // connections are what tell an operator the relay
