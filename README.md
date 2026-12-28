@@ -1,6 +1,8 @@
 # gamee
 
-Ветка `codex/spirit-independent-network` содержит экспериментальную независимую сеть. Названия Spirit Node, SpiritChat и Spirit Core рабочие. Эта ветка не обновляет приложения в каналах LiveContainer или Android.
+Ветка `codex/spirit-independent-network` содержит экспериментальную независимую сеть. Названия Spirit Node, SpiritChat и Spirit Core рабочие. Пробные сборки SpiritChat из этой ветки не публикуются автоматически в каналах LiveContainer и Android. У [Spirit Node для Android](https://github.com/B760m670/gamee/releases/tag/spirit-node-android) отдельный канал.
+
+Для переписки на телефоне достаточно SpiritChat. Приложение находит соседей в общей сети и повторно подключается к знакомым устройствам. Отдельный Spirit Node устанавливают операторы, которые хотят поддерживать сеть. Для первого контакта через интернет нужен хотя бы один достижимый путь. В [общем списке](packages/p2p-core/operator-seeds.txt) пока нет проверенных адресов.
 
 - [Аудит и план перехода](docs/network-audit.md)
 - [Установка узла, подключение телефонов и фоновый запуск](docs/spirit-node.md)
