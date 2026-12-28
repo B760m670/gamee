@@ -1,12 +1,16 @@
 import { confirmDiscovery } from '../../utils/discoveryConsent'
 import { useEffect, useState } from 'react'
-import { Alert, Switch, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
+import { Alert, Share, Switch, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import QRCode from 'react-native-qrcode-svg'
 import { GlassView } from '../../components/GlassView'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   p2pIsReady,
+  volunteerStatus,
+  setVolunteerRelay,
+  type VolunteerStatus,
   p2pDial,
   bootstrapPeers,
   setBootstrapPeers,
@@ -21,7 +25,7 @@ import {
 import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { useProfileStore } from '../../store/profile'
 import { NodeScanner } from '../../components/NodeScanner'
-import { appendNodeQr, entryPointStatus } from '../../utils/nodeAddress'
+import { appendNodeQr, entryPointStatus, volunteerAddresses } from '../../utils/nodeAddress'
 import { invitationRoute } from '../../utils/contactLink'
 
 /**
@@ -217,7 +221,7 @@ export default function NetworkScreen() {
             !snapshot.ready ? 'Ожидаем запуск' : syncPeer ? 'Есть связь с сетью Spirit'
             : connectedPeers.length ? 'Проверяем совместимость устройств' : 'Ищем соседние и знакомые устройства'
           }</Text>
-          <Text style={s.hint}>SpiritChat подключается самостоятельно. Отдельное приложение Spirit Node нужно только тем, кто хочет поддерживать сеть.</Text>
+          <Text style={s.hint}>SpiritChat ищет соседей и ранее проверенные адреса. Можно помогать другим участникам прямо с этого телефона.</Text>
           {internetEnabled && network.directory !== 'idle' && <Text style={s.hint}>{
             network.directory === 'loading' ? 'Проверяем дополнительные адреса…' :
             network.directory === 'empty' ? 'В общем списке пока нет узлов. Поиск рядом и по сохранённым адресам продолжается.' :
@@ -258,6 +262,9 @@ export default function NetworkScreen() {
             <Text style={s.connectLabel}>Настройки прямой доставки</Text>
           </Pressable>
         </Section>
+
+        {peerId && snapshot.peerId === peerId && <VolunteerRelay key={peerId} peerId={peerId}
+          listeners={snapshot.listenAddresses} />}
 
         <Section title="Узел">
           <Field label="Активный аккаунт" value={account} />
@@ -362,6 +369,66 @@ function readNativeSnapshot() {
   try { listenAddresses = p2pListenAddresses() } catch {}
 
   return { ready, peerId, startupError, listenAddresses }
+}
+
+function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: string[] }) {
+  const [status, setStatus] = useState<VolunteerStatus | null>(null)
+  const [address, setAddress] = useState('')
+  const routes = volunteerAddresses(listeners, peerId)
+  useEffect(() => {
+    function refresh() {
+      try { setStatus(volunteerStatus(peerId)) } catch { setStatus(null) }
+    }
+    refresh()
+    const timer = setInterval(refresh, 2000)
+    return () => clearInterval(timer)
+  }, [peerId])
+  function update(enabled: boolean) {
+    try {
+      setVolunteerRelay(peerId, enabled)
+      setStatus(volunteerStatus(peerId))
+      setAddress('')
+    } catch {
+      Alert.alert('Настройка не сохранена', 'Проверьте активный аккаунт и свободное место на устройстве.')
+    }
+  }
+  function toggle(on: boolean) {
+    if (!on) return update(false)
+    Alert.alert('Помогать другим участникам?',
+      'Телефон сможет передавать чужие зашифрованные данные через Wi-Fi и мобильную сеть. Это расходует трафик и заряд. Участникам сети будут видны IP и Peer ID этого аккаунта. Настройка сохранится после перезапуска и действует, пока работает узел аккаунта. При переключении прямые соединения могут ненадолго прерваться.',
+      [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => update(true) }])
+  }
+  const busy = status?.requested !== status?.enabled
+  return <Section title="Помощь сети">
+    <View style={s.row}>
+      <Text style={[s.rowValue, { flex: 1 }]}>Ретрансляция через этот телефон</Text>
+      <Switch accessibilityLabel="Ретрансляция через этот телефон" value={status?.requested ?? false}
+        disabled={!status || busy} onValueChange={toggle} />
+    </View>
+    <Text style={s.hint}>Помогает связаться людям без прямого соединения. До двух каналов одновременно, по 128 КиБ и 90 секунд на канал. Передача расходует заряд и мобильный трафик.</Text>
+    {!status ? <Text style={s.hint}>Ждём запуска узла…</Text> : busy ?
+      <Text style={s.hint}>Обновляем подключения…</Text> : status.enabled && <>
+      <Text style={s.rowValue}>Каналы сейчас {status.circuits} из 2 · Резервы {status.reservations} из 8</Text>
+      <Text style={s.hint}>Открыто каналов за сеанс {status.accepted}. Доступность из интернета зависит от сети. В фоне система может приостановить работу.</Text>
+      {routes.length > 0 && <Pressable onPress={() => setAddress(routes.includes(address) ? '' : routes[0])} accessibilityRole="button">
+        <Text style={s.connectLabel}>{routes.includes(address) ? 'Скрыть адрес' : 'Показать QR-код узла'}</Text>
+      </Pressable>}
+      {routes.includes(address) && <>
+        <Text style={s.hint}>Выберите адрес, доступный другому устройству. Передавайте его только тем, кому доверяете. Адрес может измениться при смене сети или перезапуске.</Text>
+        {routes.map(route => <Pressable key={route} onPress={() => setAddress(route)} accessibilityRole="radio"
+            accessibilityState={{ checked: address === route }}>
+          <Text style={[s.mono, address === route && { color: '#60a5fa' }]}>{route.split('/p2p/')[0]}</Text>
+        </Pressable>)}
+        <View style={{ alignSelf: 'center', padding: 14, backgroundColor: '#fff', borderRadius: 12 }}>
+          <QRCode value={address} size={192} />
+        </View>
+        <Text selectable style={s.mono}>{address}</Text>
+        <Pressable accessibilityRole="button" onPress={() => Share.share({ message: address }).catch(() => Alert.alert('Не удалось отправить адрес'))}>
+          <Text style={s.connectLabel}>Поделиться адресом</Text>
+        </Pressable>
+      </>}
+    </>}
+  </Section>
 }
 
 function EntryPoints({ peerId }: { peerId: string }) {

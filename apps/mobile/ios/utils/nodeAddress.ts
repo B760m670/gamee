@@ -18,13 +18,29 @@ function unicast(family: string, host: string) {
   return /^(?:[23][a-f0-9]{3}|f[cd][a-f0-9]{2}):/.test(host)
 }
 
-export function appendNodeQr(draft: string, value: unknown, ownId: string) {
-  const entries = draft.split(/\s+/).filter(Boolean)
+function directMatch(value: unknown) {
   const match = typeof value === 'string' && value.length <= 512 && !/\s/.test(value)
     ? DIRECT.exec(value) : null
   if (!match || !unicast(match[1], match[2]) || (match[3] === 'udp') !== (match[5] === '/quic-v1') ||
-      Number(match[4]) > 65535 || match[6] === ownId) {
-    throw new Error('Выберите сетевой адрес другого узла в Spirit Node и повторите сканирование.')
+      Number(match[4]) > 65535) return null
+  return match
+}
+
+// Only offer direct listeners. A reservation belongs to a different relay.
+export function volunteerAddresses(listeners: string[], peerId: string): string[] {
+  const paths = new Set<string>()
+  for (const listener of listeners) {
+    const address = listener + '/p2p/' + peerId
+    if (directMatch(address)) paths.add(address)
+  }
+  return [...paths]
+}
+
+export function appendNodeQr(draft: string, value: unknown, ownId: string) {
+  const entries = draft.split(/\s+/).filter(Boolean)
+  const match = directMatch(value)
+  if (!match || match[6] === ownId) {
+    throw new Error('Выберите адрес другого узла в SpiritChat или Spirit Node и повторите сканирование.')
   }
   if (entries.includes(match[0])) throw new Error('Этот адрес уже есть в списке.')
   if (entries.length >= 32) throw new Error('Можно сохранить до 32 адресов.')

@@ -20,6 +20,8 @@ mod rendezvous;
 pub mod service;
 mod ticket;
 mod username;
+mod volunteer;
+pub use volunteer::VolunteerStatus;
 mod wss;
 
 pub use wss::WssListener;

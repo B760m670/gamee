@@ -32,7 +32,10 @@ fun main() = runBlocking {
                 repeat(2) { round ->
                     val client = FfiP2pNode.spawn(seed, db)
                     try {
+                        check(client.volunteerStatus().requested == (round == 1))
                         if (round == 0) {
+                            client.setVolunteerRelay(true)
+
                             check(client.bootstrapPeers().isEmpty())
                             check(client.setPublicDirectory("# no operators yet") == 0u)
                             check(runCatching { client.setPublicDirectory(address) }.isFailure)
@@ -41,12 +44,23 @@ fun main() = runBlocking {
                             client.setBootstrapPeers(listOf(address))
                             check(runCatching { client.setBootstrapPeers(listOf("invalid")) }.isFailure)
                         }
+                        withTimeout(3_000) {
+                            while (!client.volunteerStatus().enabled) delay(20)
+                        }
                         check(client.bootstrapPeers() == listOf(address))
                         while (true) {
                             val e = client.nextEvent() ?: error("client closed")
                             if (e is Event.PeerIdentified && e.peerId == operator.localPeerId()) break
                         }
-                        if (round == 1) client.setBootstrapPeers(emptyList())
+                        if (round == 1) {
+                            client.setBootstrapPeers(emptyList())
+                            client.setVolunteerRelay(false)
+                            withTimeout(3_000) {
+                                while (client.volunteerStatus().enabled) delay(20)
+                            }
+                            check(!client.volunteerStatus().requested)
+                            println("Volunteer consent persisted, own client reconnected, consent revoked")
+                        }
                     } finally {
                         client.stopAndDrain()
                     }

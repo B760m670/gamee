@@ -48,6 +48,14 @@ jobs:
             echo "First contact round $round"
             bash tests/field/run.sh
           done
+      - name: Verify first contact with three ordinary clients and no operator process
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          for round in 1 2; do
+            echo "Volunteer round $round"
+            bash tests/field/run.sh volunteer
+          done
       - name: Verify the same exchange with all outbound traffic except TCP 443 dropped
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5

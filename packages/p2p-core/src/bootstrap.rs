@@ -239,8 +239,35 @@ pub struct NetworkControl {
     file: PathBuf,
     manual: Arc<Mutex<Vec<Multiaddr>>>,
     discovery: Arc<Mutex<Discovery>>,
+    pub(crate) volunteer: Arc<Mutex<crate::VolunteerStatus>>,
+    pub(crate) relay_changed: Arc<tokio::sync::Notify>,
 }
 impl NetworkControl {
+    pub fn volunteer_status(&self) -> crate::VolunteerStatus {
+        *self.volunteer.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Consent belongs to this local identity only. Persist before enabling.
+    /// On a write failure the existing state stays visible to the caller.
+    pub fn set_volunteer_relay(&self, enabled: bool) -> Result<()> {
+        let mut status = self.volunteer.lock().unwrap_or_else(|e| e.into_inner());
+        if status.requested == enabled {
+            return Ok(());
+        }
+        let path = self.file.with_extension("volunteer");
+        if enabled {
+            write(&path, &format!("relay-v1 {}\n", self.local))
+                .map_err(|e| P2pError::Setup(e.to_string()))?;
+        } else if let Err(err) = fs::remove_file(path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(P2pError::Setup(err.to_string()));
+            }
+        }
+        status.requested = enabled;
+        self.relay_changed.notify_one();
+        Ok(())
+    }
+
     /// A DNS-SD result is a short-lived dial hint. Never use a TXT-provided
     /// address or promote one to storage before transport + Identify.
     pub fn observe_lan_peer(&self, addr: Multiaddr) -> Result<()> {
@@ -345,6 +372,12 @@ impl Peers {
                 file,
                 manual: Arc::new(Mutex::new(pins(local, entries)?)),
                 discovery: Default::default(),
+                volunteer: Arc::new(Mutex::new(crate::VolunteerStatus {
+                    requested: read(&db.with_extension("volunteer"))
+                        .is_ok_and(|value| value == format!("relay-v1 {local}\n")),
+                    ..Default::default()
+                })),
+                relay_changed: Default::default(),
             },
             startup: pins(local, startup)?,
             file: db.with_extension("peers"),
@@ -512,6 +545,22 @@ impl Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volunteering_is_bound_to_the_local_identity_and_defaults_to_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("ledger.redb");
+        let me = PeerId::random();
+        let open = |id| Peers::open(id, &db, vec![]).unwrap().control;
+        assert!(!open(me).volunteer_status().requested);
+        open(me).set_volunteer_relay(true).unwrap();
+        assert!(open(me).volunteer_status().requested);
+        assert!(!open(PeerId::random()).volunteer_status().requested);
+        open(me).set_volunteer_relay(false).unwrap();
+        assert!(!open(me).volunteer_status().requested);
+        std::fs::write(db.with_extension("volunteer"), "relay-v1 garbage").unwrap();
+        assert!(!open(me).volunteer_status().requested);
+    }
 
     #[test]
     fn one_peer_races_three_distinct_transports_and_only_tls_can_use_public_443() {

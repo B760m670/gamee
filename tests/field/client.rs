@@ -208,7 +208,7 @@ async fn sender(mut node: P2pNode, id: IdentityKeyPair) {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let role = args.next().unwrap();
-    let seed = args.next().unwrap().parse().unwrap();
+    let seed = args.next();
     assert!(args.next().is_none());
     let dir = tempfile::tempdir().unwrap();
     let id = IdentityKeyPair::generate(&mut OsRng);
@@ -223,8 +223,40 @@ async fn main() {
     )
     .unwrap();
     assert!(node.network().bootstrap().is_empty());
+    if role == "volunteer" {
+        assert!(seed.is_none());
+        let mut node = node;
+        let control = node.network();
+        assert!(!control.volunteer_status().requested);
+        control.set_volunteer_relay(true).unwrap();
+        let mut tcp = None;
+        let mut announced = false;
+        let mut forwarded = false;
+        loop {
+            tokio::select! {
+                e = node.next_event() => match e.expect("helper stopped") {
+                    Event::ListeningOn(a) if a.to_string().starts_with("/ip4/10.72.1.1/tcp/") => {
+                        tcp = Some(a.to_string());
+                    }
+                    _ => {}
+                },
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            let status = control.volunteer_status();
+            if status.enabled && !announced {
+                if let Some(address) = &tcp {
+                    println!("CLIENT {} {}", node.local_peer_id(), address.rsplit('/').next().unwrap());
+                    announced = true;
+                }
+            }
+            if status.accepted > 0 && !forwarded {
+                println!("Volunteer carried circuit");
+                forwarded = true;
+            }
+        }
+    }
     // Simulated OS service resolution, followed by real transport + Identify.
-    node.network().observe_lan_peer(seed).unwrap();
+    node.network().observe_lan_peer(seed.unwrap().parse().unwrap()).unwrap();
     exchange(role, node, id).await;
 }
 

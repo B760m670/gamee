@@ -44,7 +44,7 @@ export function NodeScanner({ onScan }: { onScan: (address: string) => void }) {
             onScan(data)
           }} />
         <View style={[styles.bar, { paddingTop: insets.top + 12 }]}>
-          <Text style={styles.title}>QR-код сетевого адреса Spirit Node</Text>
+          <Text style={styles.title}>QR-код узла SpiritChat или Spirit Node</Text>
           <Pressable accessibilityRole="button" onPress={close}>
             <Text style={styles.action}>Отмена</Text>
           </Pressable>

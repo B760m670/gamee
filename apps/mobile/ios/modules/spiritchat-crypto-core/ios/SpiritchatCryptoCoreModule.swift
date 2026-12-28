@@ -250,6 +250,20 @@ public class SpiritchatCryptoCoreModule: Module {
       try requireP2pSession().currentListenAddresses()
     }
 
+    Function("p2pVolunteerStatus") { (peerId: String) throws -> [String: Any] in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      let state = session.node.volunteerStatus()
+      return ["requested": state.requested, "enabled": state.enabled, "reservations": Int(state.reservations),
+              "circuits": Int(state.circuits), "accepted": Int(state.accepted)]
+    }
+
+    Function("p2pSetVolunteerRelay") { (peerId: String, enabled: Bool) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      try session.node.setVolunteerRelay(enabled: enabled)
+    }
+
     Function("p2pBootstrapPeers") { (peerId: String) throws -> [String] in
       let session = try requireP2pSession()
       guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }

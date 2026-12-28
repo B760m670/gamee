@@ -73,6 +73,19 @@ class SpiritchatCryptoCoreModule : Module() {
     Function("p2pIsReady") { sessions.active() != null }
     Function("p2pLastStartupErrorDescription") { sessions.error() }
     Function("p2pListenAddresses") { active.addresses.toList() }
+    Function("p2pVolunteerStatus") { peer: String ->
+      val session = active
+      require(session.peer == peer)
+      val status = session.node.volunteerStatus()
+      mapOf<String, Any>("requested" to status.requested, "enabled" to status.enabled,
+        "reservations" to status.reservations.toInt(), "circuits" to status.circuits.toInt(),
+        "accepted" to status.accepted.toInt())
+    }
+    Function("p2pSetVolunteerRelay") { peer: String, enabled: Boolean ->
+      val session = active
+      require(session.peer == peer)
+      session.node.setVolunteerRelay(enabled)
+    }
     Function("p2pBootstrapPeers") { peer: String ->
       val session = active
       require(session.peer == peer)

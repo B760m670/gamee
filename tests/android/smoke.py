@@ -65,14 +65,19 @@ def network():
     find('Сеть', tap=True, scroll=True)
     time.sleep(2)
     seen = set()
-    for _ in range(5):
+    for _ in range(7):
         snapshot = adb('shell', 'am', 'instrument', '-w', PROBE + '/.NetworkProbe').decode()
         for field in ('discovery', 'running'):
             if field + '=yes' in snapshot and field not in seen:
                 print('Observed', field, flush=True)
                 seen.add(field)
+        if 'volunteer=on' in snapshot:
+            raise RuntimeError('New account enabled relay without consent')
+        if 'volunteer=off' in snapshot and 'volunteer' not in seen:
+            print('Observed opt-in relay switch, off by default', flush=True)
+            seen.add('volunteer')
         peer = re.search(r'peer=(12D3Koo[1-9A-HJ-NP-Za-km-z]{45})', snapshot)
-        if peer and len(seen) == 2:
+        if peer and len(seen) == 3:
             count = re.search(r'ids=(\d+)', snapshot)
             print('Observed the local Peer ID among', count[1] if count else '?', 'visible IDs', flush=True)
             return peer[1]
@@ -80,7 +85,7 @@ def network():
             raise RuntimeError('Test instrumentation did not run')
         adb('shell', 'input', 'swipe', 500, 1400, 500, 650, 400)
         time.sleep(1)
-    raise RuntimeError('Could not confirm discovery, running node and Peer ID')
+    raise RuntimeError('Could not confirm discovery, disabled volunteer switch, running node and Peer ID')
 
 
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():

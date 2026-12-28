@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendNodeQr, entryPointStatus } from '../utils/nodeAddress.ts'
+import { appendNodeQr, entryPointStatus, volunteerAddresses } from '../utils/nodeAddress.ts'
 
 const me = '12D3KooW' + 'a'.repeat(44)
 const other = '12D3KooW' + 'b'.repeat(44)
@@ -27,6 +27,16 @@ test('node scan rejects contact links, multiple endpoints, self, duplicate and i
   ]) assert.throws(() => appendNodeQr('', input, me))
   assert.throws(() => appendNodeQr(lan, lan, me), /уже/)
   assert.throws(() => appendNodeQr(Array(32).fill(quic).join('\n'), lan, me), /32/)
+})
+
+test('a volunteer can share only validated direct listeners with its own Peer ID', () => {
+  const raw = lan.split('/p2p/')[0]
+  const listeners = [raw, raw, '/ip4/127.0.0.1/tcp/1234', '/ip4/0.0.0.0/tcp/1',
+    '/ip6/::1/tcp/2345', quic.split('/p2p/')[0], wss + '/p2p-circuit', lan]
+  const routes = volunteerAddresses(listeners, other)
+  assert.deepEqual(routes, [lan, quic])
+  assert.deepEqual(volunteerAddresses(listeners, ''), [])
+  for (const route of routes) assert.equal(appendNodeQr('', route, me), route)
 })
 
 test('entry point status counts distinct connected saved peers and ignores stale capabilities', () => {

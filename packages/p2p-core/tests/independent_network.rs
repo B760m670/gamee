@@ -248,3 +248,47 @@ async fn losing_the_primary_reuses_an_already_connected_standby_without_name_pub
     stop(phone).await;
     stop(spare).await;
 }
+
+#[tokio::test]
+async fn volunteers_still_use_each_other_and_revocation_expires_the_route() {
+    let (a_dir, b_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut a = start(93, &a_dir, vec![], None);
+    let anchor = address(&mut a).await;
+    let mut b = start(94, &b_dir, vec![], None);
+    a.network().set_volunteer_relay(true).unwrap();
+    b.network().set_volunteer_relay(true).unwrap();
+    timeout(Duration::from_secs(4), async {
+        while !(a.network().volunteer_status().enabled && b.network().volunteer_status().enabled) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    let (id_a, id_b) = (a.local_peer_id(), b.local_peer_id());
+    b.network().set_bootstrap(vec![anchor]).unwrap();
+    async fn path(n: &mut P2pNode, peer: PeerId) -> Multiaddr {
+        timeout(Duration::from_secs(15), async {
+            while let Some(e) = n.next_event().await {
+                if let P2pEvent::ListeningOn(addr) = e {
+                    if addr.to_string().contains(&format!("/p2p/{peer}/p2p-circuit/")) {
+                        assert_eq!(addr.to_string().matches("p2p-circuit").count(), 1);
+                        return addr;
+                    }
+                }
+            }
+            panic!("client stopped");
+        }).await.expect("a helper must remain a relay client")
+    }
+    let old = path(&mut b, id_a).await;
+    path(&mut a, id_b).await;
+    a.network().set_volunteer_relay(false).unwrap();
+    timeout(Duration::from_secs(8), async {
+        while let Some(e) = b.next_event().await {
+            if matches!(e, P2pEvent::ListenAddressExpired(addr) if addr == old) { return; }
+        }
+        panic!("client stopped");
+    }).await.expect("the previous reservation must expire");
+    assert!(!a.network().volunteer_status().enabled);
+    path(&mut a, id_b).await;
+    assert_eq!(a.network().volunteer_status().reservations, 0);
+    stop(a).await;
+    stop(b).await;
+}
