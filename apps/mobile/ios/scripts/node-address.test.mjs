@@ -7,7 +7,10 @@ const other = '12D3KooW' + 'b'.repeat(44)
 const lan = '/ip4/192.168.11.4/tcp/41417/p2p/' + other
 const quic = '/ip6/fd00::1/udp/41417/quic-v1/p2p/' + other
 
-test('node QR only edits the address draft and accepts both operator transports', () => {
+const wss = '/ip4/8.8.8.8/tcp/443/wss/p2p/' + other
+
+test('node QR only edits the address draft and accepts each supported transport', () => {
+  assert.equal(appendNodeQr('', wss, me), wss)
   assert.equal(appendNodeQr('', lan, me), lan)
   assert.equal(appendNodeQr(lan, quic, me), lan + '\n' + quic)
   assert.equal(appendNodeQr('', quic.replace('fd00', '2001'), me), quic.replace('fd00', '2001'))
@@ -20,7 +23,7 @@ test('node scan rejects contact links, multiple endpoints, self, duplicate and i
     ...['0.0.0.0', '127.0.0.1', '169.254.12.1', '256.1.1.1', '10.1.2.03', '224.0.0.1'].map(ip => lan.replace('192.168.11.4', ip)),
     ...['::1', 'fd00:::1', 'fd00:12', 'fe80::1', 'ff01::1', '2001::2::1'].map(ip => quic.replace('fd00::1', ip)),
     lan.replace('41417', '0'), lan.replace('41417', '65536'), lan.replace('/tcp/', '/udp/'),
-    quic.replace('/udp/', '/tcp/'),
+    quic.replace('/udp/', '/tcp/'), wss.replace('/tcp/', '/udp/'), wss.replace('wss', 'ws'),
   ]) assert.throws(() => appendNodeQr('', input, me))
   assert.throws(() => appendNodeQr(lan, lan, me), /уже/)
   assert.throws(() => appendNodeQr(Array(32).fill(quic).join('\n'), lan, me), /32/)

@@ -205,3 +205,46 @@ async fn relay_dialing_the_phone_first_still_provides_a_circuit() {
     stop(relay).await;
     stop(phone).await;
 }
+
+#[tokio::test]
+async fn losing_the_primary_reuses_an_already_connected_standby_without_name_publication() {
+    let dirs: Vec<_> = (0..3).map(|_| TempDir::new().unwrap()).collect();
+    let relay = |n: usize| {
+        P2pNode::spawn_network(
+            [80 + n as u8; 32],
+            dirs[n].path().join("ledger.redb"),
+            NetworkConfig {
+                mdns: false,
+                serve_circuits: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let mut primary = relay(0);
+    let mut spare = relay(1);
+    let a = address(&mut primary).await;
+    let b = address(&mut spare).await;
+    let mut phone = start(82, &dirs[2], vec![a], None);
+    async fn reservation(node: &mut P2pNode, id: PeerId) {
+        timeout(Duration::from_secs(12), async {
+            while let Some(event) = node.next_event().await {
+                if let P2pEvent::ListeningOn(a) = event {
+                    if a.to_string().contains(&format!("/p2p/{id}/p2p-circuit/")) {
+                        return;
+                    }
+                }
+            }
+            panic!("phone exited");
+        })
+        .await
+        .expect("no live replacement circuit");
+    }
+    reservation(&mut phone, primary.local_peer_id()).await;
+    phone.network().set_bootstrap(vec![b]).unwrap();
+    identified(&mut phone, spare.local_peer_id()).await;
+    stop(primary).await;
+    reservation(&mut phone, spare.local_peer_id()).await;
+    stop(phone).await;
+    stop(spare).await;
+}

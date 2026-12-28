@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 pub(super) struct Discovery {
     pub(super) enabled: bool,
     name: Option<String>,
-    candidates: VecDeque<(PeerId, Multiaddr)>,
+    candidates: VecDeque<Relay>,
     listener: Option<ListenerId>,
     next_attempt: Option<Instant>,
     advertised: Vec<RecordKey>,
@@ -21,6 +21,13 @@ pub(super) struct Discovery {
     retry_announcement: Option<Instant>,
     lookups: HashMap<QueryId, Lookup>,
     search: Option<NameSearch>,
+}
+
+struct Relay {
+    peer: PeerId,
+    address: Multiaddr,
+    automatic: bool,
+    retry: Option<Instant>,
 }
 
 struct Lookup {
@@ -68,23 +75,30 @@ fn valid_name(s: &str) -> bool {
 }
 
 impl Discovery {
-    pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr) {
+    pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr, automatic: bool) {
         // Only use authenticated HOP peers on the observed direct IP. In particular,
         // never dial an IP that an unrelated peer supplied in Identify.
-        if self.candidates.iter().any(|(p, _)| *p == peer) {
-            return;
-        }
         let Ok(address) = address.clone().with_p2p(peer) else {
             return;
         };
+        if let Some(relay) = self.candidates.iter_mut().find(|r| r.peer == peer) {
+            relay.address = address;
+            relay.automatic = automatic;
+            return;
+        }
         if self.candidates.len() >= 32 {
             self.candidates.pop_front();
         }
-        self.candidates.push_back((peer, address));
+        self.candidates.push_back(Relay {
+            peer,
+            address,
+            automatic,
+            retry: None,
+        });
     }
 
     pub(super) fn disconnected(&mut self, peer: PeerId) {
-        self.candidates.retain(|(p, _)| *p != peer);
+        self.candidates.retain(|r| r.peer != peer);
     }
 
     fn lookup(&mut self, swarm: &mut Swarm<Behaviour>, key: RecordKey, target: Option<PeerId>) {
@@ -243,6 +257,43 @@ pub(super) fn configure(
     }
 }
 
+/// Keep one circuit. A second authenticated relay may have been identified
+/// before the first disappeared. Don't wait for Identify to repeat, or
+/// require opt-in name publication just to restore an ordinary circuit.
+pub(super) fn maintain_circuit(
+    swarm: &mut Swarm<Behaviour>,
+    pending: &mut Pending,
+    events: &mpsc::UnboundedSender<P2pEvent>,
+) {
+    let d = &mut pending.internet;
+    let now = Instant::now();
+    if pending.circuit_listener.is_some() || d.next_attempt.is_some_and(|t| t > now) {
+        return;
+    }
+    let Some(i) = d.candidates.iter().position(|r| {
+        (r.automatic || d.enabled)
+            && r.retry.is_none_or(|t| t <= now)
+            && swarm.is_connected(&r.peer)
+    }) else {
+        return;
+    };
+    let mut relay = d.candidates.remove(i).unwrap();
+    relay.retry = Some(now + Duration::from_secs(12));
+    d.next_attempt = Some(now + Duration::from_secs(2));
+    match swarm.listen_on(relay.address.clone().with(Protocol::P2pCircuit)) {
+        Ok(id) => {
+            d.listener = (!relay.automatic).then_some(id);
+            pending.circuit_listener = Some(id);
+        }
+        Err(e) => {
+            let _ = events.send(P2pEvent::RelayReservationFailed {
+                reason: e.to_string(),
+            });
+        }
+    }
+    d.candidates.push_back(relay);
+}
+
 pub(super) fn maintain(
     swarm: &mut Swarm<Behaviour>,
     pending: &mut Pending,
@@ -263,26 +314,6 @@ pub(super) fn maintain(
         }
     }
     let now = Instant::now();
-    if pending.circuit_listener.is_none() && d.next_attempt.is_none_or(|t| t <= now) {
-        if let Some((peer, addr)) = d.candidates.pop_front() {
-            if swarm.is_connected(&peer) {
-                d.next_attempt = Some(now + Duration::from_secs(12));
-                match swarm.listen_on(addr.clone().with(Protocol::P2pCircuit)) {
-                    Ok(id) => {
-                        d.listener = Some(id);
-                        pending.circuit_listener = Some(id);
-                    }
-                    Err(e) => {
-                        let _ = events.send(P2pEvent::RelayReservationFailed {
-                            reason: e.to_string(),
-                        });
-                    }
-                }
-                d.candidates.push_back((peer, addr));
-            }
-        }
-    }
-
     let me = *swarm.local_peer_id();
     let Some(path) = addresses.iter().find(|a| {
         a.iter().any(|p| p == Protocol::P2pCircuit) && a.iter().last() == Some(Protocol::P2p(me))

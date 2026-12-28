@@ -1,6 +1,6 @@
 // A node QR represents a single direct address, never a contact or a URL.
 // Rust validates the whole list again when it is explicitly saved.
-const DIRECT = /^\/(ip4|ip6)\/([0-9a-f.:]+)\/(tcp|udp)\/([1-9]\d{0,4})(\/quic-v1)?\/p2p\/(12D3KooW[1-9A-HJ-NP-Za-km-z]{44})$/
+const DIRECT = /^\/(ip4|ip6)\/([0-9a-f.:]+)\/(tcp|udp)\/([1-9]\d{0,4})(\/quic-v1|\/wss)?\/p2p\/(12D3KooW[1-9A-HJ-NP-Za-km-z]{44})$/
 
 function unicast(family: string, host: string) {
   if (family === 'ip4') {
@@ -22,7 +22,7 @@ export function appendNodeQr(draft: string, value: unknown, ownId: string) {
   const entries = draft.split(/\s+/).filter(Boolean)
   const match = typeof value === 'string' && value.length <= 512 && !/\s/.test(value)
     ? DIRECT.exec(value) : null
-  if (!match || !unicast(match[1], match[2]) || (match[3] === 'udp') !== !!match[5] ||
+  if (!match || !unicast(match[1], match[2]) || (match[3] === 'udp') !== (match[5] === '/quic-v1') ||
       Number(match[4]) > 65535 || match[6] === ownId) {
     throw new Error('Выберите сетевой адрес другого узла в Spirit Node и повторите сканирование.')
   }

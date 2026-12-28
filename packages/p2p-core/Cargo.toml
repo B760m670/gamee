@@ -6,7 +6,7 @@ description = "Independent libp2p network, scoped Kademlia, relay and data servi
 
 [dependencies]
 # Keep key decoding compatible with previously configured peers.
-libp2p = { version = "0.56", features = ["tcp", "quic", "dns", "noise", "yamux", "kad", "mdns", "identify", "relay", "dcutr", "request-response", "gossipsub", "cbor", "macros", "tokio", "rsa"] }
+libp2p = { version = "0.56", features = ["tcp", "quic", "websocket", "ping", "dns", "noise", "yamux", "kad", "mdns", "identify", "relay", "dcutr", "request-response", "gossipsub", "cbor", "macros", "tokio", "rsa"] }
 spiritchat-ledger-core = { path = "../ledger-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 futures = "0.3"
@@ -29,7 +29,10 @@ rand = "0.8"
 # so cargo unifies them into one crate rather than linking two resolvers.
 hickory-resolver = { version = "0.25.2", features = ["system-config"], default-features = false }
 
+rustls-pki-types = { version = "1.12", features = ["std"] }
+
 [dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
 tempfile = "3"
 spiritchat-crypto-core = { path = "../crypto-core" }
 rand_core = { version = "0.6", features = ["getrandom"] }

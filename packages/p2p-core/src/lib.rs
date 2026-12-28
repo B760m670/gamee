@@ -20,6 +20,9 @@ mod rendezvous;
 pub mod service;
 mod ticket;
 mod username;
+mod wss;
+
+pub use wss::WssListener;
 
 pub use bootstrap::{public_dht_bootstrap_addresses, NetworkConfig, NetworkControl};
 pub use behaviour::PRIVATE_DHT_PROTOCOL;

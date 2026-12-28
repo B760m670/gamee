@@ -36,6 +36,7 @@ const PEER_EVENTS_LOGGED_IN_FULL: u64 = 10;
 struct Config {
     data_dir: PathBuf,
     port: Option<u16>,
+    wss: Option<spiritchat_p2p_core::WssListener>,
     bootstrap: Vec<Multiaddr>,
     cover_traffic: bool,
     /// Share of one core mining may use, 1-100. See `--mine-intensity`.
@@ -51,7 +52,10 @@ Spirit Node (preview)
   spirit-node [options]
   --data-dir PATH        Private persistent directory (default ./spirit-node-data)
   --port PORT            Fixed port for TCP and QUIC (default 0, automatic)
-  --bootstrap MULTIADDR  Direct TCP or QUIC address ending in /p2p/PEER, repeatable
+  --wss-bind IP:PORT     Extra TLS WebSocket listener, e.g. 0.0.0.0:443
+  --wss-cert PATH        PEM certificate chain with IP SAN, leaf first
+  --wss-key PATH         PEM private key for the listener, restricted file access
+  --bootstrap MULTIADDR  Direct TCP, QUIC or IP-based WSS ending in /p2p/PEER, repeatable
   --save-bootstrap       Replace saved pins with these entries (empty clears pins)
   --no-mdns              Disable LAN discovery
   --no-release-seeds     Ignore the operator addresses bundled in this release
@@ -68,6 +72,7 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
     let mut config = Config {
         data_dir: PathBuf::from(if legacy { "./spiritchat-relay-data" } else { "./spirit-node-data" }),
         port: None,
+        wss: None,
         bootstrap: Vec::new(),
         cover_traffic: legacy,
         mine: legacy,
@@ -81,6 +86,7 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
         // miners supply, so claims confirm just as promptly.
         mine_intensity: 25,
     };
+    let (mut wss_bind, mut wss_cert, mut wss_key) = (None, None, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -92,6 +98,12 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
                 let value = args.next().ok_or("--port needs a port number")?;
                 config.port = Some(value.parse().map_err(|_| format!("not a valid port: {value}"))?);
             }
+            "--wss-bind" => {
+                let bind = args.next().ok_or("--wss-bind needs IP:PORT")?;
+                wss_bind = Some(bind.parse().map_err(|_| "invalid WSS socket address")?);
+            }
+            "--wss-cert" => wss_cert = Some(args.next().ok_or("--wss-cert needs a path")?),
+            "--wss-key" => wss_key = Some(args.next().ok_or("--wss-key needs a path")?),
             "--bootstrap" => {
                 let value = args.next().ok_or("--bootstrap needs a multiaddr")?;
                 config.bootstrap.push(value.parse().map_err(|_| format!("not a valid multiaddr: {value}"))?);
@@ -118,6 +130,16 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
             other => return Err(format!("unknown argument: {other}\n\n{USAGE}")),
         }
     }
+    config.wss = match (wss_bind, wss_cert, wss_key) {
+        (None, None, None) => None,
+        (Some(bind), Some(chain), Some(key)) => {
+            let chain = std::fs::read(chain).map_err(|e| format!("reading WSS certificate: {e}"))?;
+            let key = std::fs::read(key).map_err(|e| format!("reading WSS key: {e}"))?;
+            Some(spiritchat_p2p_core::WssListener::from_pem(bind, &chain, &key)
+                .map_err(|e| e.to_string())?)
+        }
+        _ => return Err("supply --wss-bind, --wss-cert and --wss-key together".into()),
+    };
     Ok(config)
 }
 
@@ -208,7 +230,9 @@ pub async fn run(legacy: bool) {
         serve_circuits: true,
         mdns: config.mdns,
     };
-    let mut node = match P2pNode::spawn_network(seed, config.data_dir.join("ledger.redb"), options) {
+    let mut node = match P2pNode::spawn_network_with_wss(
+        seed, config.data_dir.join("ledger.redb"), options, config.wss,
+    ) {
         Ok(node) => node,
         Err(err) => {
             eprintln!("failed to start the P2P node: {err}");

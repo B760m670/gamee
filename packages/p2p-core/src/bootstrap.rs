@@ -72,8 +72,16 @@ pub(crate) fn direct(addr: &Multiaddr, manual: bool) -> Option<PeerId> {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') => {}
         _ => return None,
     }
+    let numeric = matches!(
+        addr.iter().next(),
+        Some(Protocol::Ip4(_) | Protocol::Ip6(_))
+    );
     match parts.next()? {
-        Protocol::Tcp(1..=65535) => {}
+        Protocol::Tcp(1..=65535) => {
+            if numeric && matches!(addr.iter().nth(2), Some(Protocol::Wss(p)) if p == "/") {
+                parts.next();
+            }
+        }
         Protocol::Udp(1..=65535) if parts.next()? == Protocol::QuicV1 => {}
         _ => return None,
     }
@@ -98,7 +106,8 @@ fn pins(local: PeerId, entries: Vec<Multiaddr>) -> Result<Vec<Multiaddr>> {
     for a in entries {
         if !direct(&a, true).is_some_and(|id| id != local) {
             return Err(P2pError::Setup(
-                "expected a direct TCP or QUIC address with a different /p2p/PeerId".into(),
+                "expected a direct TCP, QUIC or IP-based WSS address with a different /p2p/PeerId"
+                    .into(),
             ));
         }
         if !out.contains(&a) {
@@ -155,7 +164,7 @@ struct Discovery {
 }
 
 // Internet rosters must not direct a phone toward its own LAN or arbitrary
-// DNS targets. Accept only numeric unicast addresses and unprivileged ports.
+// DNS targets. The sole privileged port exception is TLS WebSocket on 443.
 fn public_endpoint(addr: &Multiaddr) -> bool {
     let mut parts = addr.iter();
     let ip_ok = match parts.next() {
@@ -181,10 +190,11 @@ fn public_endpoint(addr: &Multiaddr) -> bool {
         _ => false,
     };
     ip_ok
-        && matches!(
-            parts.next(),
-            Some(Protocol::Tcp(1024..) | Protocol::Udp(1024..))
-        )
+        && match parts.next() {
+            Some(Protocol::Tcp(1024..) | Protocol::Udp(1024..)) => true,
+            Some(Protocol::Tcp(443)) => matches!(parts.next(), Some(Protocol::Wss(p)) if p == "/"),
+            _ => false,
+        }
 }
 
 fn roster(local: PeerId, text: &str) -> Result<Vec<Multiaddr>> {
@@ -213,7 +223,7 @@ fn roster(local: PeerId, text: &str) -> Result<Vec<Multiaddr>> {
         }
         let subnet = networks.entry(prefix(&addr)).or_insert(0);
         let count = identities.entry(id).or_insert(0);
-        if peers.len() >= MAX_CANDIDATES || *subnet >= 4 || *count >= 2 {
+        if peers.len() >= MAX_CANDIDATES || *subnet >= 4 || *count >= 3 {
             return Err(invalid());
         }
         *subnet += 1;
@@ -242,6 +252,7 @@ impl NetworkControl {
         };
         if !private
             || !matches!(parts.next(), Some(Protocol::Tcp(1024..)))
+            || !matches!(parts.next(), Some(Protocol::P2p(_)))
             || !direct(&addr, false).is_some_and(|id| id != self.local)
         {
             return Err(P2pError::Setup("invalid local service".into()));
@@ -399,7 +410,8 @@ impl Peers {
         let Ok(addr) = addr.with_p2p(peer) else {
             return;
         };
-        self.retry.remove(&addr);
+        // A network change can make a previously losing route the only way back.
+        self.retry.retain(|a, _| direct(a, true) != Some(peer));
         self.insert(now(), addr);
         if self.flush_at <= Instant::now() {
             self.flush();
@@ -423,7 +435,7 @@ impl Peers {
         &mut self,
         connected: &HashSet<PeerId>,
         outbound: usize,
-    ) -> Vec<(PeerId, Multiaddr)> {
+    ) -> Vec<(PeerId, Vec<Multiaddr>)> {
         if self.flush_at <= Instant::now() {
             self.flush();
         }
@@ -459,44 +471,83 @@ impl Peers {
         let explicit = addresses.len();
         addresses.extend(learned);
         self.retry.retain(|a, _| addresses.contains(a));
-        let mut result = vec![];
-        let mut unique = HashSet::new();
+        let mut result: Vec<(PeerId, Vec<Multiaddr>)> = vec![];
+        let now = Instant::now();
         for (i, addr) in addresses.into_iter().enumerate() {
-            // Inbound traffic cannot use up our budget for seeking diverse
-            // neighbours. Always try explicit pins, including during churn.
-            if i >= explicit && outbound + result.len() >= 16 {
-                break;
-            }
             let Some(peer) = direct(&addr, true) else {
                 continue;
             };
-            if connected.contains(&peer) || unique.contains(&peer) {
+            if connected.contains(&peer) || self.retry.get(&addr).is_some_and(|r| r.next > now) {
                 continue;
             }
-            let r = self.retry.entry(addr.clone()).or_insert(Retry {
-                next: Instant::now(),
-                failures: 0,
-            });
-            if r.next > Instant::now() {
-                continue;
-            }
-            let wait = 2u64 << r.failures.min(7);
-            r.next =
-                Instant::now() + Duration::from_millis(rng.gen_range(wait * 750..=wait * 1250));
-            r.failures = r.failures.saturating_add(1);
-            unique.insert(peer);
-            result.push((peer, addr));
-            if result.len() >= 4 {
-                break;
+            // One authenticated dial races up to three paths. Duplicate
+            // sources cannot use up slots or postpone another transport.
+            if let Some((_, routes)) = result.iter_mut().find(|(id, _)| *id == peer) {
+                if routes.len() < 3 && !routes.contains(&addr) {
+                    routes.push(addr);
+                }
+            } else if result.len() < 4 && (i < explicit || outbound + result.len() < 16) {
+                result.push((peer, vec![addr]));
             }
         }
         result
+    }
+
+    /// Skipping a peer that is already dialing is not a network failure.
+    pub fn scheduled(&mut self, routes: Vec<Multiaddr>) {
+        let now = Instant::now();
+        let mut rng = rand::thread_rng();
+        for addr in routes {
+            let r = self.retry.entry(addr).or_insert(Retry {
+                next: now,
+                failures: 0,
+            });
+            let wait = 2u64 << r.failures.min(7);
+            r.next = now + Duration::from_millis(rng.gen_range(wait * 750..=wait * 1250));
+            r.failures = r.failures.saturating_add(1);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_peer_races_three_distinct_transports_and_only_tls_can_use_public_443() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("ledger.redb");
+        let mut peers = Peers::open(PeerId::random(), &db, vec![]).unwrap();
+        let id = PeerId::random();
+        let tcp = format!("/ip4/8.8.8.8/tcp/41417/p2p/{id}");
+        let quic = format!("/ip4/8.8.8.8/udp/41417/quic-v1/p2p/{id}");
+        let wss = format!("/ip4/8.8.8.8/tcp/443/wss/p2p/{id}");
+        for invalid in [
+            wss.replace("/wss/", "/"),
+            wss.replace("/wss/", "/ws/"),
+            wss.replace("/tcp/", "/udp/"),
+            wss.replace("443", "22"),
+            wss.replace("8.8.8.8", "127.0.0.1"),
+            wss.replace("ip4/8.8.8.8", "dns/operator.example"),
+        ] {
+            assert!(peers.control.set_public_directory(&invalid).is_err());
+        }
+        let roster = format!("{tcp}\n{quic}\n{wss}\n{tcp}");
+        assert_eq!(peers.control.set_public_directory(&roster).unwrap(), 3);
+        let empty = HashSet::new();
+        let pending = peers.due(&empty, 0);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].0, id);
+        let routes = pending[0].1.clone();
+        assert_eq!(routes.len(), 3);
+        assert!(routes.contains(&wss.parse().unwrap()));
+        assert_eq!(peers.due(&empty, 0).len(), 1);
+        peers.scheduled(routes);
+        assert!(peers.due(&empty, 0).is_empty());
+        peers.confirmed(id, wss.parse().unwrap());
+        assert_eq!(peers.due(&empty, 0)[0].1.len(), 3);
+        assert!(peers.due(&HashSet::from([id]), 1).is_empty());
+    }
 
     #[test]
     fn bounded_public_and_local_discovery_have_separate_trust_boundaries() {
@@ -552,10 +603,10 @@ mod tests {
             assert!(control.set_public_directory(&bad).is_err());
         }
         assert!(control.observe_lan_peer(public.parse().unwrap()).is_err());
-        assert_eq!(peers.due(&HashSet::new(), 0)[0].1.to_string(), public);
+        assert_eq!(peers.due(&HashSet::new(), 0)[0].1[0].to_string(), public);
         control.set_public_directory("").unwrap();
         control.observe_lan_peer(lan.parse().unwrap()).unwrap();
-        assert_eq!(peers.due(&HashSet::new(), 0)[0].1.to_string(), lan);
+        assert_eq!(peers.due(&HashSet::new(), 0)[0].1[0].to_string(), lan);
         assert!(control.bootstrap().is_empty());
         assert!(!db.with_extension("peers").exists());
         assert!(!db.with_extension("bootstrap").exists());
@@ -650,8 +701,9 @@ mod tests {
         assert_eq!(peers.seen.len(), 8);
         assert_eq!(
             peers.due(&HashSet::new(), 16),
-            vec![(pin, peers.control.bootstrap()[0].clone())]
+            vec![(pin, peers.control.bootstrap())]
         );
+        peers.scheduled(peers.control.bootstrap());
         assert!(peers.due(&HashSet::new(), 16).is_empty());
         assert_eq!(peers.due(&HashSet::new(), 0).len(), 4);
     }

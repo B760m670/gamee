@@ -36,6 +36,13 @@ jobs:
           cp tests/field/client.rs packages/p2p-core/examples/field.rs
           cargo build --release --locked --manifest-path packages/p2p-core/Cargo.toml --example field
           cargo build --release --locked --manifest-path packages/relay-node/Cargo.toml --bin spirit-node
+          tests=$(cargo test --lib --release --locked --no-run --message-format json \
+            --manifest-path packages/p2p-core/Cargo.toml | \
+            jq -r 'select(.reason=="compiler-artifact" and .profile.test and .executable!=null) | .executable')
+          cp "$tests" "$CARGO_TARGET_DIR/release/field-wss"
       - name: Verify lookup, signed prekey, encrypted message and reply with no direct route
         timeout-minutes: 4
         run: bash tests/field/run.sh
+      - name: Verify the same exchange with all outbound traffic except TCP 443 dropped
+        timeout-minutes: 4
+        run: bash tests/field/run.sh wss

@@ -1,5 +1,7 @@
 //! End-to-end client fixture. Each process knows just its own key and one entry point.
 //! No test interfaces in the node, no shared identity, address book or ledger.
+#[cfg(test)]
+use crate as spiritchat_p2p_core;
 use rand_core::OsRng;
 use spiritchat_crypto_core::{
     handshake,
@@ -8,9 +10,9 @@ use spiritchat_crypto_core::{
     ratchet::{envelope, DoubleRatchet},
 };
 use spiritchat_ledger_core::{Block, Transaction};
-use spiritchat_p2p_core::{
-    peer_id_from_public_key, Command, NetworkConfig, P2pEvent as Event, P2pNode, PeerId,
-};
+#[cfg(not(test))]
+use spiritchat_p2p_core::NetworkConfig;
+use spiritchat_p2p_core::{peer_id_from_public_key, Command, P2pEvent as Event, P2pNode, PeerId};
 use std::{collections::HashSet, time::Duration};
 
 const NAME: &str = "fieldtest";
@@ -201,6 +203,7 @@ async fn sender(mut node: P2pNode, id: IdentityKeyPair) {
     tokio::time::sleep(Duration::from_secs(1)).await;
 }
 
+#[cfg(not(test))]
 #[tokio::main]
 async fn main() {
     let mut args = std::env::args().skip(1);
@@ -222,6 +225,44 @@ async fn main() {
     assert!(node.network().bootstrap().is_empty());
     // Simulated OS service resolution, followed by real transport + Identify.
     node.network().observe_lan_peer(seed).unwrap();
+    exchange(role, node, id).await;
+}
+
+// Built only in the Rust unit test executable. The release CLI and apps
+// have no test root, trust override, or dependency on these variables.
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "run via tests/field/run.sh wss inside the disposable network namespaces"]
+async fn wss_client() {
+    use libp2p::websocket::tls;
+    let role = std::env::var("FIELD_ROLE").unwrap();
+    let endpoint = std::env::var("FIELD_ENDPOINT").unwrap();
+    let root = std::fs::read(std::env::var_os("FIELD_CA").unwrap()).unwrap();
+    let mut tls = tls::Config::builder();
+    tls.add_trust(&tls::Certificate::new(root)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = IdentityKeyPair::generate(&mut OsRng);
+    let node = super::first_contact::phone_with_tls(&id, dir.path(), Some(tls.finish()));
+    // Like a mobile client with all three operator addresses, no inbound path.
+    let tcp = endpoint.replace("/tcp/443/wss/", "/tcp/41417/");
+    let quic = endpoint.replace("/tcp/443/wss/", "/udp/41417/quic-v1/");
+    node.network()
+        .set_bootstrap(vec![
+            tcp.parse().unwrap(),
+            quic.parse().unwrap(),
+            endpoint.parse().unwrap(),
+        ])
+        .unwrap();
+    exchange(role, node, id).await;
+    let cache = std::fs::read_to_string(dir.path().join("ledger.peers")).unwrap();
+    assert!(
+        cache.contains(&endpoint),
+        "no authenticated WSS route in cache"
+    );
+    println!("Verified WSS/443");
+}
+
+async fn exchange(role: String, node: P2pNode, id: IdentityKeyPair) {
     tokio::time::timeout(Duration::from_secs(100), async {
         match role.as_str() {
             "recipient" => recipient(node, id).await,

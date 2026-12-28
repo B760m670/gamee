@@ -232,10 +232,20 @@ impl P2pNode {
     pub fn network(&self) -> bootstrap::NetworkControl { self.network.clone() }
 
     pub fn spawn_network(identity_seed: [u8; 32], ledger_data_dir: PathBuf, config: bootstrap::NetworkConfig) -> Result<Self> {
+        Self::spawn_network_with_wss(identity_seed, ledger_data_dir, config, None)
+    }
+
+    /// The extra TLS listener is optional. Every node can dial WSS.
+    pub fn spawn_network_with_wss(identity_seed: [u8; 32], ledger_data_dir: PathBuf,
+        config: bootstrap::NetworkConfig, listener: Option<crate::WssListener>) -> Result<Self> {
         let bootstrap::NetworkConfig {bootstrap: bootstrap_addresses, listen_port, serve_circuits, mdns} = config;
         let keypair = identity::keypair_from_seed(&identity_seed)?;
         let local_peer_id = keypair.public().to_peer_id();
-        let mut swarm = build_swarm(keypair, serve_circuits, mdns)?;
+        let (bind, tls) = listener.map(|l| (Some(l.bind), Some(l.tls))).unwrap_or_default();
+        let mut swarm = build_swarm(keypair, serve_circuits, mdns, tls)?;
+        if let Some(addr) = bind {
+            swarm.listen_on(addr).map_err(|e| P2pError::Listen { details: format!("WSS: {e:?}") })?;
+        }
         let (mix_secret, mix_public) = mix::routing_keypair_from_seed(&identity_seed);
 
         let chain_store = ChainStore::open(&ledger_data_dir)?;
@@ -350,12 +360,24 @@ impl P2pNode {
     }
 }
 
-fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool, mdns: bool) -> Result<Swarm<Behaviour>> {
+fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool, mdns: bool,
+    tls: Option<libp2p::websocket::tls::Config>) -> Result<Swarm<Behaviour>> {
+    use libp2p::Transport;
+    let mut ws = libp2p::websocket::Config::new(tcp::tokio::Transport::new(tcp::Config::default()));
+    ws.set_max_redirects(0).set_max_data_size(1024 * 1024);
+    if let Some(config) = tls { ws.set_tls_config(config); }
+    let wss = crate::wss::SecureOnly(ws)
+        .upgrade(libp2p::core::upgrade::Version::V1Lazy)
+        .authenticate(noise::Config::new(&keypair).map_err(|e| P2pError::Setup(e.to_string()))?)
+        .multiplex(yamux::Config::default())
+        .boxed();
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
         .map_err(|err| P2pError::Setup(err.to_string()))?
         .with_quic()
+        .with_other_transport(|_| wss)
+        .expect("infallible WSS transport construction")
         // No external fallback resolver. Numeric transports work without DNS.
         .with_dns_config(hickory_resolver::system_conf::read_system_conf()
             .map(|(cfg,_)|cfg).unwrap_or_else(|_|libp2p::dns::ResolverConfig::new()), dns_resolver_opts())
@@ -778,12 +800,14 @@ async fn run_event_loop(
     loop {
         tokio::select! {
             _ = reconnect.tick() => {
+                internet::maintain_circuit(&mut swarm, &mut pending, &events);
                 let connected = swarm.connected_peers().copied().collect();
-                for (id, addr) in peers.due(&connected, pending.outbound_addresses.len()) {
+                for (id, routes) in peers.due(&connected, pending.outbound_addresses.len()) {
                     let opts = libp2p::swarm::dial_opts::DialOpts::peer_id(id)
                         .condition(libp2p::swarm::dial_opts::PeerCondition::DisconnectedAndNotDialing)
-                        .addresses(vec![addr]).build();
-                    let _ = swarm.dial(opts);
+                        .override_dial_concurrency_factor(std::num::NonZeroU8::new(3).unwrap())
+                        .addresses(routes.clone()).build();
+                    if swarm.dial(opts).is_ok() { peers.scheduled(routes); }
                 }
             }
             _ = refresh.tick() => {
@@ -1473,21 +1497,9 @@ fn handle_swarm_event(
             let supports_circuits = info.protocols.iter().any(|p| p.as_ref() == "/libp2p/circuit/relay/0.2.0/hop");
             if speaks_our_dht && supports_circuits {
                 if let Some(address) = route.as_ref() {
-                    pending.internet.remember_relay(peer_id, address);
-                }
-            }
-            if speaks_our_dht && supports_chain_sync && supports_circuits && pending.circuit_listener.is_none()
-                && swarm.behaviour().circuit_relay.as_ref().is_none()
-            {
-                if let Some(address) = route {
-                    if let Ok(relay_address) = address.with_p2p(peer_id) {
-                        match swarm.listen_on(relay_address.with(Protocol::P2pCircuit)) {
-                            Ok(listener) => { pending.circuit_listener = Some(listener); }
-                            Err(error) => {
-                                let _ = events.send(P2pEvent::RelayReservationFailed { reason: error.to_string() });
-                            }
-                        }
-                    }
+                    let automatic = supports_chain_sync && swarm.behaviour().circuit_relay.as_ref().is_none();
+                    pending.internet.remember_relay(peer_id, address, automatic);
+                    internet::maintain_circuit(swarm, pending, events);
                 }
             }
             let _ = events.send(P2pEvent::PeerIdentified { peer: peer_id, supports_chain_sync });
@@ -1495,6 +1507,12 @@ fn handle_swarm_event(
                 request_chain_sync(swarm, pending, peer_id);
             }
         }
+
+        // libp2p suppresses the first transient failure. Close only this
+        // stale connection. Legacy peers may not support ping at all.
+        SwarmEvent::Behaviour(BehaviourEvent::Ping(libp2p::ping::Event {
+            connection, result: Err(libp2p::ping::Failure::Timeout), ..
+        })) => { swarm.close_connection(connection); }
 
         SwarmEvent::Behaviour(BehaviourEvent::Services(e)) => {
             pending.services.handle(&mut swarm.behaviour_mut().services, e, &mut pending.limits);
@@ -1651,6 +1669,18 @@ fn dial_directed(
         }
         return;
     }
+    // A phone can publish many local interfaces. A usable circuit must
+    // be in the first dial batch, even when those local IPs silently drop TCP.
+    let mut addresses = addresses;
+    addresses.sort_by_key(|a| {
+        let circuit = a.iter().any(|p| p == Protocol::P2pCircuit);
+        let wss = a.iter().any(|p| matches!(p, Protocol::Wss(_)));
+        match (circuit, wss) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, _) => 2,
+        }
+    });
     let options = libp2p::swarm::dial_opts::DialOpts::peer_id(peer).addresses(addresses).build();
     let id = options.connection_id();
     match swarm.dial(options) {
@@ -2959,3 +2989,7 @@ mod tests {
 
 #[cfg(test)]
 mod first_contact;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tests/field/client.rs"]
+mod field;

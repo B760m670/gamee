@@ -28,22 +28,29 @@ export function relayAddress(via: unknown): string | null {
   const [family, host, transport, port, relay] = parts
   if (parts.length !== 5 || !publicIp(family, host) || !RELAY_ID.test(relay) ||
       !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return null
-  if (transport !== 'tcp' && transport !== 'quic') return null
-  const address = transport === 'tcp' ? 'tcp/' + port : 'udp/' + port + '/quic-v1'
+  if (transport !== 'tcp' && transport !== 'quic' && transport !== 'wss') return null
+  const address = transport === 'quic' ? 'udp/' + port + '/quic-v1'
+    : 'tcp/' + port + (transport === 'wss' ? '/wss' : '')
   return '/' + family + '/' + host + '/' + address + '/p2p/' + relay + '/p2p-circuit'
 }
 
 export function invitationRoute(addresses: string[], ownId: string): string | null {
   if (!ownId) return null
+  // A contact link has space for one route. Prefer an actual TLS reservation
+  // on 443 over an earlier raw TCP/UDP address of the same relay.
+  let fallback: string | null = null
   for (const address of addresses) {
-    const match = /^\/(ip4|ip6)\/([^/]+)\/(tcp|udp)\/(\d+)(\/quic-v1)?\/p2p\/([^/]+)\/p2p-circuit\/p2p\/([^/]+)$/.exec(address)
+    const match = /^\/(ip4|ip6)\/([^/]+)\/(tcp|udp)\/(\d+)(\/quic-v1|\/wss)?\/p2p\/([^/]+)\/p2p-circuit\/p2p\/([^/]+)$/.exec(address)
     if (!match) continue
-    const [, family, host, transport, port, quic, relay, target] = match
-    if (target !== ownId || relay === ownId || (transport === 'udp') !== !!quic) continue
-    const via = [family, host, quic ? 'quic' : 'tcp', port, relay].join('-')
-    if (relayAddress(via)) return via
+    const [, family, host, transport, port, suffix, relay, target] = match
+    if (target !== ownId || relay === ownId || (transport === 'udp') !== (suffix === '/quic-v1')) continue
+    const kind = suffix === '/wss' ? 'wss' : transport === 'udp' ? 'quic' : 'tcp'
+    const via = [family, host, kind, port, relay].join('-')
+    if (!relayAddress(via)) continue
+    if (kind === 'wss' && port === '443') return via
+    fallback ??= via
   }
-  return null
+  return fallback
 }
 
 export function contactLink(publicKeyBase64: string, via?: string | null): string | null {

@@ -32,7 +32,7 @@ test('internet invitations carry a relay route but no phone IP or alternate iden
   const key = Buffer.alloc(32, 123).toString('base64')
   const me = '12D3KooW' + 'a'.repeat(44)
   const relay = '12D3KooW' + 'b'.repeat(44)
-  for (const prefix of ['/ip4/8.8.8.8/tcp/4001', '/ip6/2606:4700:4700::1111/udp/4001/quic-v1']) {
+  for (const prefix of ['/ip4/8.8.8.8/tcp/4001', '/ip4/8.8.8.8/tcp/443/wss', '/ip6/2606:4700:4700::1111/udp/4001/quic-v1']) {
     const path = prefix + '/p2p/' + relay + '/p2p-circuit'
     const addr = path + '/p2p/' + me
     const via = invitationRoute(['/ip4/192.168.1.23/tcp/9123',addr],me)
@@ -45,6 +45,11 @@ test('internet invitations carry a relay route but no phone IP or alternate iden
     assert.equal(linkKey(link + '/p2p/' + me),null)
     assert.equal(linkKey(link + '?via=' + via),null)
   }
+  const tail = '/p2p/' + relay + '/p2p-circuit/p2p/' + me
+  const wss = '/ip4/8.8.8.8/tcp/443/wss' + tail
+  assert.equal(invitationRoute(['/ip4/8.8.8.8/tcp/41417' + tail, wss], me), 'ip4-8.8.8.8-wss-443-' + relay)
+  assert.equal(invitationRoute([wss.replace('/tcp/', '/udp/')], me), null)
+  assert.equal(invitationRoute([wss.replace('/wss/', '/ws/')], me), null)
   assert.equal(linkRoute(contactLink(key)),null)
 })
 

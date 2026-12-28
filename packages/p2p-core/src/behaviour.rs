@@ -105,6 +105,7 @@ pub struct Behaviour {
     /// crate goes here. See `PRIVATE_DHT_PROTOCOL` for why it cannot be
     /// the public one.
     pub services: crate::service::Protocol,
+    pub ping: libp2p::ping::Behaviour,
     pub kad: kad::Behaviour<kad::store::MemoryStore>,
     /// Local-network peer discovery, **optional at runtime**.
     ///
@@ -183,6 +184,9 @@ pub fn build(
                 .with_max_established_per_peer(Some(4)),
         ),
         services: crate::service::protocol(),
+        ping: libp2p::ping::Behaviour::new(libp2p::ping::Config::new()
+            .with_interval(Duration::from_secs(30))
+            .with_timeout(Duration::from_secs(12))),
         kad,
         // Built best-effort: see the field's own doc comment for why a
         // refusal here must not stop the node from starting.
