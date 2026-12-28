@@ -1,0 +1,169 @@
+name: Independent network preview
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths:
+      - 'packages/**'
+      - 'apps/spirit-node-android/**'
+      - 'tests/android/node_update_fixture.py'
+      - 'apps/mobile/ios/modules/spiritchat-crypto-core/**'
+      - '.github/workflows/spirit-node.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_STRIP: debuginfo
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/relay-node
+      - if: runner.os != 'macOS'
+        run: cargo build --release --locked --manifest-path packages/relay-node/Cargo.toml --bin spirit-node
+      - name: Build universal macOS operator
+        if: runner.os == 'macOS'
+        working-directory: packages/relay-node
+        shell: bash
+        run: |
+          # Hosted Arm runners can time out before checkout. Keep both CPU
+          # targets in the preview, and exercise the final file on Intel.
+          rustup target add aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin --bin spirit-node
+          cargo build --release --locked --target aarch64-apple-darwin --bin spirit-node
+          mkdir -p target/release
+          bin=target/release/spirit-node
+          lipo -create target/{x86_64,aarch64}-apple-darwin/release/spirit-node -output "$bin"
+          codesign --force --sign - "$bin"
+          lipo "$bin" -verify_arch x86_64 arm64
+          codesign --verify --all-architectures "$bin"
+          file "$bin"
+      - name: Two operators and a restart
+        shell: bash
+        run: |
+          bin=packages/relay-node/target/release/spirit-node
+          if [[ "$RUNNER_OS" == Windows ]]; then bin="$bin.exe"; fi
+          python3 packages/relay-node/tests/operator_smoke.py "$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spirit-node-${{ runner.os == 'macOS' && 'macos-universal' || matrix.os }}
+          path: |
+            packages/relay-node/target/release/spirit-node
+            packages/relay-node/target/release/spirit-node.exe
+          if-no-files-found: error
+
+  network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/p2p-core
+      - run: cargo test --release --locked --manifest-path packages/p2p-core/Cargo.toml
+      - run: cargo test --release --locked --manifest-path packages/ledger-core/Cargo.toml
+
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: cargo check --locked --lib --manifest-path packages/crypto-core-ffi/Cargo.toml --target aarch64-apple-ios
+      - run: swiftc -frontend -parse apps/mobile/ios/modules/spiritchat-crypto-core/ios/*.swift
+      - run: xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.4 -typecheck apps/mobile/ios/modules/spiritchat-crypto-core/ios/SpiritLan.swift
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/crypto-core-ffi
+      - name: Android bindings
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if ! test -d "$ANDROID_NDK_HOME"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          command -v cargo-ndk || cargo install cargo-ndk --locked
+          bash apps/mobile/ios/scripts/build-android-native.sh
+      - name: Check out 0.3 for upgrade test
+        uses: actions/checkout@v4
+        with:
+          ref: 1f954021a9c3a24894d560633d5eee4be674cd5b
+          persist-credentials: false
+          path: baseline
+          sparse-checkout: apps/spirit-node-android
+      - name: Build unsigned operator and prepare disposable upgrade pair
+        run: |
+          set -euo pipefail
+          python3 -m pip install zxing-cpp Pillow
+          mkdir -p baseline/apps/mobile/ios/modules/spiritchat-crypto-core/android
+          ln -s "$PWD/apps/mobile/ios/modules/spiritchat-crypto-core/android/generated" baseline/apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
+          for dir in baseline/apps/spirit-node-android apps/spirit-node-android; do
+            bash apps/android/gradlew -p "$dir" assembleRelease
+          done
+          bash apps/android/gradlew -p apps/spirit-node-android testReleaseUnitTest
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storepass android -keypass android -alias ci -keyalg RSA -keysize 3072 -validity 10 -dname "CN=Operator emulator"
+          sign_for_emulator() {
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:android --out "$2" "$1"
+            "$tools/apksigner" verify --verbose "$2"
+            "$tools/aapt" dump badging "$2" | grep "^package: name='org.spirit.node.preview'"
+          }
+          sign_for_emulator baseline/apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk before.apk
+          sign_for_emulator apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk after.apk
+          python3 tests/android/node_update_fixture.py
+          bash apps/android/gradlew -p fixture/apps/spirit-node-android assembleRelease
+          sign_for_emulator fixture/apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk fixture.apk
+          rm "$RUNNER_TEMP/test.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spirit-node-android-unsigned
+          path: apps/spirit-node-android/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+      - name: Allow emulator access to KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          script: python3 apps/spirit-node-android/smoke.py

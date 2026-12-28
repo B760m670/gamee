@@ -1,4 +1,4 @@
-//! Optional public discovery. Provider records contain a routing hint only.
+//! Optional provider discovery in the Spirit overlay. Provider records contain a routing hint only.
 //! A lookup never produces a contact, an owner, a chat, or a send on its own.
 //! The existing authenticated connection and validated ledger are authoritative.
 use super::*;
@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 pub(super) struct Discovery {
     pub(super) enabled: bool,
     name: Option<String>,
-    candidates: VecDeque<(PeerId, Multiaddr)>,
+    candidates: VecDeque<Relay>,
     listener: Option<ListenerId>,
     next_attempt: Option<Instant>,
     advertised: Vec<RecordKey>,
@@ -21,6 +21,13 @@ pub(super) struct Discovery {
     retry_announcement: Option<Instant>,
     lookups: HashMap<QueryId, Lookup>,
     search: Option<NameSearch>,
+}
+
+struct Relay {
+    peer: PeerId,
+    address: Multiaddr,
+    automatic: bool,
+    retry: Option<Instant>,
 }
 
 struct Lookup {
@@ -51,8 +58,8 @@ impl NameSearch {
     }
 }
 
-// A SHA2-256 multihash compatible with the public provider protocol. The
-// namespace prevents aliasing an IPFS file. A guessed username can be
+// Preserve the existing provider multihash and namespace for migration.
+// A guessed username can be
 // tested against this value, so this is strictly opt-in.
 fn key(kind: &str, value: &str) -> RecordKey {
     let digest = Sha256::digest(format!("/spiritchat/online/1/{kind}/{value}"));
@@ -68,27 +75,34 @@ fn valid_name(s: &str) -> bool {
 }
 
 impl Discovery {
-    pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr) {
-        // Only use authenticated, directly dialed HOP peers. In particular,
+    pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr, automatic: bool) {
+        // Only use authenticated HOP peers on the observed direct IP. In particular,
         // never dial an IP that an unrelated peer supplied in Identify.
-        if self.candidates.iter().any(|(p, _)| *p == peer) {
-            return;
-        }
         let Ok(address) = address.clone().with_p2p(peer) else {
             return;
         };
+        if let Some(relay) = self.candidates.iter_mut().find(|r| r.peer == peer) {
+            relay.address = address;
+            relay.automatic = automatic;
+            return;
+        }
         if self.candidates.len() >= 32 {
             self.candidates.pop_front();
         }
-        self.candidates.push_back((peer, address));
+        self.candidates.push_back(Relay {
+            peer,
+            address,
+            automatic,
+            retry: None,
+        });
     }
 
     pub(super) fn disconnected(&mut self, peer: PeerId) {
-        self.candidates.retain(|(p, _)| *p != peer);
+        self.candidates.retain(|r| r.peer != peer);
     }
 
     fn lookup(&mut self, swarm: &mut Swarm<Behaviour>, key: RecordKey, target: Option<PeerId>) {
-        let id = swarm.behaviour_mut().kad_public.get_providers(key);
+        let id = swarm.behaviour_mut().kad.get_providers(key);
         self.lookups.insert(
             id,
             Lookup {
@@ -127,7 +141,7 @@ impl Discovery {
             if q.target.is_some() {
                 return true;
             }
-            if let Some(mut query) = swarm.behaviour_mut().kad_public.query_mut(id) {
+            if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(id) {
                 query.finish();
             }
             false
@@ -169,7 +183,7 @@ impl Discovery {
         {
             return;
         }
-        if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+        if swarm.behaviour_mut().kad.kbuckets().next().is_none() {
             search.report(events, "waiting");
             return;
         }
@@ -201,7 +215,7 @@ impl Discovery {
         self.announcements.clear();
         self.retry_announcement = None;
         for key in self.advertised.drain(..) {
-            swarm.behaviour_mut().kad_public.stop_providing(&key);
+            swarm.behaviour_mut().kad.stop_providing(&key);
         }
         self.last_path = None;
         self.last_announcement = None;
@@ -227,7 +241,7 @@ pub(super) fn configure(
     if !enabled {
         d.cancel_search(swarm);
         for id in d.lookups.keys() {
-            if let Some(mut query) = swarm.behaviour_mut().kad_public.query_mut(id) {
+            if let Some(mut query) = swarm.behaviour_mut().kad.query_mut(id) {
                 query.finish();
             }
         }
@@ -241,6 +255,43 @@ pub(super) fn configure(
         // send gets a failure event instead of being stuck in 'dialing'.
         d.next_attempt = None;
     }
+}
+
+/// Keep one circuit. A second authenticated relay may have been identified
+/// before the first disappeared. Don't wait for Identify to repeat, or
+/// require opt-in name publication just to restore an ordinary circuit.
+pub(super) fn maintain_circuit(
+    swarm: &mut Swarm<Behaviour>,
+    pending: &mut Pending,
+    events: &mpsc::UnboundedSender<P2pEvent>,
+) {
+    let d = &mut pending.internet;
+    let now = Instant::now();
+    if pending.circuit_listener.is_some() || d.next_attempt.is_some_and(|t| t > now) {
+        return;
+    }
+    let Some(i) = d.candidates.iter().position(|r| {
+        (r.automatic || d.enabled)
+            && r.retry.is_none_or(|t| t <= now)
+            && swarm.is_connected(&r.peer)
+    }) else {
+        return;
+    };
+    let mut relay = d.candidates.remove(i).unwrap();
+    relay.retry = Some(now + Duration::from_secs(12));
+    d.next_attempt = Some(now + Duration::from_secs(2));
+    match swarm.listen_on(relay.address.clone().with(Protocol::P2pCircuit)) {
+        Ok(id) => {
+            d.listener = (!relay.automatic).then_some(id);
+            pending.circuit_listener = Some(id);
+        }
+        Err(e) => {
+            let _ = events.send(P2pEvent::RelayReservationFailed {
+                reason: e.to_string(),
+            });
+        }
+    }
+    d.candidates.push_back(relay);
 }
 
 pub(super) fn maintain(
@@ -263,26 +314,6 @@ pub(super) fn maintain(
         }
     }
     let now = Instant::now();
-    if pending.circuit_listener.is_none() && d.next_attempt.is_none_or(|t| t <= now) {
-        if let Some((peer, addr)) = d.candidates.pop_front() {
-            if swarm.is_connected(&peer) {
-                d.next_attempt = Some(now + Duration::from_secs(12));
-                match swarm.listen_on(addr.clone().with(Protocol::P2pCircuit)) {
-                    Ok(id) => {
-                        d.listener = Some(id);
-                        pending.circuit_listener = Some(id);
-                    }
-                    Err(e) => {
-                        let _ = events.send(P2pEvent::RelayReservationFailed {
-                            reason: e.to_string(),
-                        });
-                    }
-                }
-                d.candidates.push_back((peer, addr));
-            }
-        }
-    }
-
     let me = *swarm.local_peer_id();
     let Some(path) = addresses.iter().find(|a| {
         a.iter().any(|p| p == Protocol::P2pCircuit) && a.iter().last() == Some(Protocol::P2p(me))
@@ -290,7 +321,7 @@ pub(super) fn maintain(
         d.stop_announcing(swarm);
         return;
     };
-    if swarm.behaviour_mut().kad_public.kbuckets().next().is_none() {
+    if swarm.behaviour_mut().kad.kbuckets().next().is_none() {
         // A successful start_providing call alone does not mean any
         // directory actually received the record.
         d.stop_announcing(swarm);
@@ -316,7 +347,7 @@ pub(super) fn maintain(
     }
     d.stop_announcing(swarm);
     for k in keys {
-        if let Ok(id) = swarm.behaviour_mut().kad_public.start_providing(k.clone()) {
+        if let Ok(id) = swarm.behaviour_mut().kad.start_providing(k.clone()) {
             d.announcements.insert(id);
             d.advertised.push(k);
         }
@@ -343,6 +374,7 @@ pub(super) fn on_query(
         return false;
     };
     let mut refresh = Vec::new();
+    let mut resolve = Vec::new();
     if let QueryResult::GetProviders(Ok(kad::GetProvidersOk::FoundProviders {
         providers, ..
     })) = result
@@ -371,7 +403,12 @@ pub(super) fn on_query(
                     refresh.push(peer);
                 }
             } else {
-                // Use the provider's addresses while the query is still live.
+                // Use the live provider addresses. A name lookup can also
+                // resolve the current circuit. A peer lookup is already
+                // the fallback, so never start another resolution from it.
+                if lookup.target.is_none() {
+                    resolve.push(peer);
+                }
                 dial_peer(swarm, peer, vec![], events);
             }
         }
@@ -384,6 +421,9 @@ pub(super) fn on_query(
                 }
             }
         }
+    }
+    for peer in resolve {
+        resolve_dial_routes(swarm, pending, peer);
     }
     for peer in refresh {
         request_chain_sync(swarm, pending, peer);

@@ -1,5 +1,5 @@
 //! How a peer is found by PeerId alone, with no fixed address: each node
-//! periodically publishes its own current addresses into the public DHT
+//! periodically publishes its own current addresses into the Spirit DHT
 //! (`kad::put_record`) under a key derived from its own PeerId; anyone who
 //! wants to reach it looks that key up (`kad::get_record`). This is the
 //! piece that makes "here's a contact card with your identity key" enough
@@ -10,10 +10,7 @@
 use libp2p::kad::RecordKey;
 use libp2p::{Multiaddr, PeerId};
 
-/// Namespaces this project's use of the shared public DHT so a record key
-/// can never collide with another application's unrelated use of the same
-/// key space (e.g. IPFS content-addressing, which also stores records in
-/// this DHT).
+/// Keep record types distinct within the private Kademlia namespace.
 const KEY_PREFIX: &[u8] = b"/spiritchat/addrs/1/";
 
 pub fn record_key_for(peer: &PeerId) -> RecordKey {
@@ -35,10 +32,11 @@ pub fn encode_addresses(addresses: &[Multiaddr]) -> Vec<u8> {
 }
 
 pub fn decode_addresses(bytes: &[u8]) -> Vec<Multiaddr> {
+    if bytes.len() > 16384 { return Vec::new(); }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Vec::new();
     };
-    text.lines().filter_map(|line| line.parse().ok()).collect()
+    text.lines().take(32).filter(|line| line.len() <= 512).filter_map(|line| line.parse().ok()).collect()
 }
 
 #[cfg(test)]

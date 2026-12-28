@@ -4,7 +4,7 @@ import {
 } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from './GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Path } from 'react-native-svg'
@@ -84,7 +84,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
     if (!permission?.granted) {
       const { granted } = await requestPermission()
       if (!granted) {
-        Alert.alert('Нет доступа к камере', 'Разрешите доступ в настройках iOS или вставьте ссылку в поиск на вкладке «Чаты».')
+        Alert.alert('Нет доступа к камере', 'Разрешите доступ в настройках устройства или вставьте ссылку в поиск на вкладке «Чаты».')
         return
       }
     }

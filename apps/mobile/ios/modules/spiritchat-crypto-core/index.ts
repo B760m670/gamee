@@ -140,6 +140,9 @@ const NativeCryptoCore = requireNativeModule<
     p2pIsReady(): boolean
     p2pLastStartupErrorDescription(): string | null
     p2pListenAddresses(): string[]
+    p2pBootstrapPeers(peerId: string): string[]
+    p2pSetBootstrapPeers(peerId: string, addresses: string[]): void
+    p2pSetPublicDirectory(peerId: string, text: string): number
     p2pInternetEnabled(): boolean
     p2pConfigureInternet(peerId: string, enabled: boolean, username: string): void
     p2pFindInternetUsername(peerId: string, username: string): void
@@ -327,7 +330,7 @@ export function removeAccount(slot: number): void {
  * This device's libp2p PeerId, base58-encoded. The node behind it is
  * started once per app run (see P2pSession.swift) using the same identity
  * seed as `fingerprint()`/`publicKeyBase64()` above, and joins the public
- * IPFS DHT — there is no server or relay this project operates.
+ * Spirit DHT using saved peers, local discovery and configured entry points.
  */
 export function p2pLocalPeerId(): string {
   return NativeCryptoCore.p2pLocalPeerId()
@@ -372,6 +375,18 @@ export function p2pListenAddresses(): string[] {
 
 export function internetEnabled(): boolean {
   try { return NativeCryptoCore.p2pInternetEnabled() } catch { return false }
+}
+
+export function bootstrapPeers(peerId: string): string[] {
+  return NativeCryptoCore.p2pBootstrapPeers(peerId)
+}
+
+export function setBootstrapPeers(peerId: string, addresses: string[]) {
+  NativeCryptoCore.p2pSetBootstrapPeers(peerId, addresses)
+}
+
+export function setPublicDirectory(peerId: string, text: string) {
+  return NativeCryptoCore.p2pSetPublicDirectory(peerId, text)
 }
 
 export function configureInternet(peerId: string, enabled: boolean, username: string | null) {
@@ -499,7 +514,7 @@ export function p2pSetLocalBlobRaw(idHex: string, bytes: Uint8Array): void {
 /**
  * Encrypts `json` (the active account's profile/contacts snapshot) under
  * a key only this account's recovery-phrase holder can derive, and
- * publishes the ciphertext into the public DHT. What makes restoring
+ * publishes the ciphertext into the Spirit DHT. What makes restoring
  * from a phrase bring the account's data back — no server ever holds
  * anything readable. Re-run periodically and on every profile/contacts
  * change. Answered by `recoveryBackupAnnounced`/
@@ -546,7 +561,7 @@ export type UsernameLookup =
   | { status: 'available' }
 
 /**
- * Looks up `username` on the public DHT and waits for the answer — unlike
+ * Looks up `username` on the Spirit DHT and waits for the answer — unlike
  * the raw `p2pResolveUsername`/`onP2pEvent` pair everything else here
  * uses, this one is worth wrapping in a promise because both "check
  * before claiming" and "search for a contact by handle" want to await a

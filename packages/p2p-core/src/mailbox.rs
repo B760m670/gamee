@@ -615,6 +615,25 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_survives_restart_and_does_not_resurrect_delivered_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mailbox.redb");
+        let tag = test_tag(9);
+        let mut store = MailboxStore::open(&path).unwrap();
+        store.accept(make_valid_deposit(&tag, b"offline", now_unix())).unwrap();
+        drop(store);
+        let mut store = MailboxStore::open(&path).unwrap();
+        let deposits = store.for_tag(&tag).unwrap();
+        assert_eq!(deposits.len(), 1);
+        assert_eq!(deposits[0].envelope, b"offline");
+        store.remove(&deposits[0].key).unwrap();
+        drop(store);
+        let store = MailboxStore::open(&path).unwrap();
+        assert!(store.for_tag(&tag).unwrap().is_empty());
+        assert!(store.distinct_tags().unwrap().is_empty());
+    }
+
+    #[test]
     fn delivering_a_deposit_removes_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = MailboxStore::open(&dir.path().join("mailbox.redb")).unwrap();

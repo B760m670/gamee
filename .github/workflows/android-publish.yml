@@ -1,0 +1,45 @@
+name: Publish signed Android preview
+on:
+  push:
+    branches: [codex/spiritchat-android-dev]
+    paths: ['scripts/android-updates/channel.json']
+
+concurrency: android-preview-publication
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'B760m670/gamee'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore byte-for-byte copy of the locally signed APK
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          spec="$GITHUB_WORKSPACE/scripts/android-updates/channel.json"
+          run=$(jq -er '.run | numbers' "$spec")
+          blob=$(jq -er '.blob | select(test("^[a-f0-9]{40}$"))' "$spec")
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n SpiritChat-Android -D package
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$blob" -H 'Accept: application/vnd.github.raw+json' > signed.diff
+          test "$(git hash-object signed.diff)" = "$blob"
+          cd package
+          test "$(sha256sum SpiritChat.apk | cut -d' ' -f1)" = "$(jq -er .original "$spec")"
+          git apply -p2 --binary --include=SpiritChat.apk ../signed.diff
+          test "$(sha256sum SpiritChat.apk | cut -d' ' -f1)" = "$(jq -er .signed "$spec")"
+      - name: Verify the certificate, package and successful CI run, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          export PATH="$tools:$PATH"
+          run=$(jq -er '.run | numbers' scripts/android-updates/channel.json)
+          python3 scripts/android-updates/release.py publish "$RUNNER_TEMP/package/SpiritChat.apk" "$run" 491764719

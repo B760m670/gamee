@@ -3,7 +3,7 @@ import {
   View, Modal, Pressable, Text, ActivityIndicator,
   StyleSheet, Dimensions, Image as RNImage,
 } from 'react-native'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from './GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, {

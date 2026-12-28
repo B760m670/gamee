@@ -1,0 +1,10 @@
+{
+  "packageName": "org.spirit.node.preview",
+  "release": {
+    "versionCode": 4,
+    "versionName": "0.4-preview",
+    "size": 41059785,
+    "sha256": "654bce9df6f220d09dcb020b4f1f6003fc4db85b3e203eb29abf56ef26161dcc",
+    "apkUrl": "https://github.com/B760m670/gamee/releases/download/spirit-node-android/SpiritNode-4.apk"
+  }
+}

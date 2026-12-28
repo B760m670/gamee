@@ -59,7 +59,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/relay-node/target
-          key: rust-relay-node-musl-${{ runner.os }}-${{ hashFiles('packages/relay-node/**/*.rs', 'packages/relay-node/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml', 'packages/ledger-core/**/*.rs', 'packages/crypto-core/**/*.rs') }}
+          key: rust-relay-node-musl-${{ runner.os }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/relay-node/**/*.rs', 'packages/relay-node/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml', 'packages/ledger-core/**/*.rs', 'packages/crypto-core/**/*.rs') }}
           restore-keys: |
             rust-relay-node-musl-${{ runner.os }}-
 

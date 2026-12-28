@@ -4,7 +4,7 @@ import {
 } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Ionicons } from '@expo/vector-icons'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useProfileStore, displayNameKey } from '../../store/profile'

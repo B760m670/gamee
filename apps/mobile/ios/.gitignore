@@ -4,3 +4,6 @@
 
 expo-env.d.ts
 # @end expo-cli
+
+# Expo prebuild output for the shared Android client
+/android/

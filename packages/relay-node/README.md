@@ -1,36 +1,20 @@
 # spiritchat-relay
 
-A headless, always-on SpiritChat peer: the exact same node the phones run,
-kept online so the network always has at least one reachable **mix relay**,
-**mailbox cache** and **ledger miner**. This is what makes offline delivery
-real in a young network — a sender's deposit needs *some* standing node to
-hold it until the recipient comes online.
+For the new cross-platform `spirit-node` CLI and standalone Android
+app, use the [operator guide](../../docs/spirit-node.md). Both names use
+the same Rust node and file formats. The instructions here describe the
+legacy executable. It enables mining and mix cover traffic by default.
+Spirit Node requires explicit opt-in for each.
 
-Since the App Store build of the app no longer mines (App Review guideline
-3.1.5(b) permits mining only where "the processing is performed off
-device"), relays are now also where `@username` claims get confirmed. See
-[Mining](#mining) — it is on by default.
-
-It is deliberately **not a server**: it holds no accounts, sees no
-plaintext, and learns no sender/recipient identities (mailbox deposits are
-keyed by unlinkable rotating tags and arrive through Sphinx mix routing).
-The protocol trusts it exactly as much as any phone — anyone can run any
-number of these, and the network uses however many exist.
+The node routes private Kademlia queries, reserves circuits, forwards
+opaque Sphinx packets and stores encrypted mailbox deposits. Operators
+can observe endpoints, Peer IDs and timing. A small network offers little
+protection from traffic analysis. Availability depends on reachable peers.
 
 ## Build and run
 
-A prebuilt static binary is published to the `relay` release tag by the
-`relay-node-build` workflow — prefer it over compiling on the machine you
-intend to run this on, since a release build of this crate pulls in the
-whole libp2p tree and peaks well above what a small VPS has spare:
-
-```bash
-curl -L -o spiritchat-relay \
-  https://github.com/B760m670/gamee/releases/download/relay/spiritchat-relay
-chmod +x spiritchat-relay && sudo mv spiritchat-relay /usr/local/bin/
-```
-
-To build it yourself instead:
+Build this branch locally. Older binaries from the relay channel may
+still join a different DHT.
 
 ```bash
 cd packages/relay-node
@@ -47,15 +31,14 @@ cargo build --release
   default; costs on the order of hundreds of KB/hour).
 - `--no-mine` — stops this relay mining the `@username` ledger (on by
   default; see [Mining](#mining)).
-- `--bootstrap <multiaddr>` — join through specific peers instead of the
-  public IPFS DHT (repeatable; useful for a private/test network). The
-  multiaddr must include the peer id, e.g.
-  `/ip4/10.0.0.5/tcp/4001/p2p/12D3Koo...`.
+- `--bootstrap <multiaddr>` adds a seed. Repeat to use independent operators.
+  Use the full Peer ID, e.g. `/ip4/10.0.0.5/tcp/4001/p2p/PEER`.
+  `--save-bootstrap` replaces saved seeds with the current CLI list.
+- `--no-mdns` disables LAN discovery.
 
-On start it announces itself under the well-known standing-relay DHT key;
-every phone automatically discovers and dials announced relays whenever
-its own mix-relay directory is empty, so no phone-side configuration is
-needed.
+Without reachable saved addresses, manually configured seeds, an incoming
+connection or LAN discovery, the relay starts isolated. Once connected to
+a compatible peer, it advertises in the scoped DHT.
 
 ## Mining
 
@@ -138,3 +121,5 @@ until it reaches that target.
 - `ledger.redb` — the public `@username` chain, same as every node.
 - `mailbox.redb` — other people's encrypted, tag-addressed deposits
   (50 MB budget by default, 14-day retention, oldest evicted first).
+
+- `ledger.bootstrap` and `ledger.peers` store manual seeds and verified outbound endpoints separately. Keep these files private.

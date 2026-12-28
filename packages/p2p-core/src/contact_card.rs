@@ -1,5 +1,5 @@
 //! Publishing/discovering a contact card (prekey bundle) in the same
-//! public DHT `rendezvous.rs` already uses for address records — keyed by
+//! Spirit DHT `rendezvous.rs` already uses for address records — keyed by
 //! the owner's own long-term identity public key, not their `PeerId`
 //! (which a contact wouldn't have yet either, before ever exchanging
 //! anything with them — an identity key from a QR code or a ledger

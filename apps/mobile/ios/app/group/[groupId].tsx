@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, View, Text, FlatList, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { MessageBubble } from '../../components/MessageBubble'
@@ -42,7 +42,7 @@ export default function GroupChatScreen() {
   )
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
+    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
         <Pressable onPress={() => router.back()} style={s.backOverlay}>
           <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">

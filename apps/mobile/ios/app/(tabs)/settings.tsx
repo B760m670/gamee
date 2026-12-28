@@ -1,8 +1,9 @@
+import { UpdatesRow } from '../../components/AndroidUpdates'
 import { useState } from 'react'
 import {
   View, Text, Pressable, ScrollView, StyleSheet,
 } from 'react-native'
-import { GlassView } from 'expo-glass-effect'
+import { GlassView } from '../../components/GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -79,6 +80,7 @@ export default function SettingsScreen() {
           <Text style={s.rowLabel}>Сеть</Text>
           <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.3)" />
         </SettingsRow>
+        <UpdatesRow />
       </ScrollView>
 
       {/* QR button (left) */}

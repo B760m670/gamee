@@ -1,3 +1,5 @@
+import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
+import { AndroidUpdates } from '../components/AndroidUpdates'
 import { Component, useEffect } from 'react'
 import { View, Text, ScrollView } from 'react-native'
 import { Stack } from 'expo-router'
@@ -75,6 +77,7 @@ export default function RootLayout() {
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
   const username = useProfileStore(s => s.username)
+  useOperatorDiscovery(fingerprint, peerId)
   useEffect(() => watchUsername(fingerprint), [fingerprint, peerId])
   useEffect(() => {
     if (!fingerprint || !peerId) return
@@ -151,6 +154,7 @@ export default function RootLayout() {
             >
               <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
             </Stack>
+            <AndroidUpdates />
           </QueryClientProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>

@@ -1,22 +1,5 @@
-//! Serverless peer-to-peer transport for SpiritChat. This crate operates
-//! no infrastructure of its own — no relay, no VPS, no rendezvous server —
-//! and never sees plaintext: it only moves the already end-to-end-
-//! encrypted envelopes `spiritchat_crypto_core` produces between peers.
-//!
-//! Peers are found two ways:
-//! - **Locally** via mDNS, for devices on the same network.
-//! - **Globally** via the public IPFS Kademlia DHT (`bootstrap.rs`) — an
-//!   already-running network operated by the wider IPFS/libp2p community,
-//!   not by this project. Each peer periodically publishes its own current
-//!   addresses into that DHT under a key derived from its own identity
-//!   (`rendezvous.rs`), so a contact card only ever needs to carry an
-//!   identity key, never a fixed address.
-//!
-//! Peers behind NAT (the mobile-network default) become reachable through
-//! a circuit relay reservation with another participating peer who opted
-//! in to relaying (`relay`), then upgrade to a direct connection via hole
-//! punching where possible (`dcutr`) — both are libp2p protocols any peer
-//! can run, not a role this project's infrastructure fills.
+//! Peer-to-peer transport, scoped routing, opaque payloads and network services.
+//! A new installation needs a reachable contact, a seed or local discovery.
 
 mod avatar_pointer;
 mod behaviour;
@@ -34,10 +17,15 @@ mod node;
 mod public_relay;
 mod recovery_backup;
 mod rendezvous;
+pub mod service;
 mod ticket;
 mod username;
+mod wss;
 
-pub use bootstrap::public_dht_bootstrap_addresses;
+pub use wss::WssListener;
+
+pub use bootstrap::{public_dht_bootstrap_addresses, NetworkConfig, NetworkControl};
+pub use behaviour::PRIVATE_DHT_PROTOCOL;
 pub use command::Command;
 pub use error::{P2pError, Result};
 pub use event::P2pEvent;

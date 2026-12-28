@@ -89,6 +89,7 @@ fn parse_multiaddrs(texts: &[String]) -> FfiResult<Vec<Multiaddr>> {
 
 #[derive(uniffi::Object)]
 pub struct FfiP2pNode {
+    network: spiritchat_p2p_core::NetworkControl,
     command_tx: mpsc::UnboundedSender<Command>,
     // Only ever locked by `next_event` — commands go straight through
     // `command_tx` above without needing this at all, so a `next_event`
@@ -101,9 +102,9 @@ pub struct FfiP2pNode {
 #[uniffi::export]
 impl FfiP2pNode {
     /// Starts a node using `identity_seed` — the same 32-byte seed as
-    /// `FfiIdentity::secret_bytes()` — and joins the public IPFS DHT for
-    /// global reachability (see `spiritchat_p2p_core::bootstrap`).
-    /// `ledger_data_dir` is a real, writable, per-identity directory for
+    /// `FfiIdentity::secret_bytes()` — and joins the scoped DHT via saved
+    /// peers, manual bootstrap addresses or local discovery.
+    /// `ledger_data_dir` is a writable file path in a per-identity directory for
     /// the `@username` ledger's on-disk database — the first state this
     /// crate persists directly rather than leaving to the app (see
     /// `spiritchat_p2p_core::P2pNode::spawn`'s doc comment); the caller
@@ -122,11 +123,38 @@ impl FfiP2pNode {
         let _guard = runtime().enter();
         let node = P2pNode::spawn(seed, ledger_data_dir.into())?;
 
-        Ok(Arc::new(Self {
-            command_tx: node.command_sender(),
-            local_peer_id: node.local_peer_id(),
-            event_loop: Arc::new(AsyncMutex::new(node)),
-        }))
+        Ok(Self::from_node(node))
+    }
+
+    #[uniffi::constructor]
+    pub fn spawn_operator(identity_seed: Vec<u8>, ledger_data_dir: String, port: u16,
+                          addresses: Vec<String>, mdns: bool) -> FfiResult<Arc<Self>> {
+        let seed: [u8; 32] = identity_seed.try_into().map_err(|_| ledger_err("expected 32 bytes"))?;
+        let _guard = runtime().enter();
+        let node = P2pNode::spawn_network(seed, ledger_data_dir.into(), spiritchat_p2p_core::NetworkConfig {
+            listen_port: Some(port), bootstrap: parse_bootstrap(&addresses)?, mdns, serve_circuits: true,
+        })?;
+        node.command(Command::AnnouncePublicRelay)?;
+        Ok(Self::from_node(node))
+    }
+
+    pub fn observe_lan_peer(&self, address: String) -> FfiResult<()> {
+        if address.len() > 384 { return Err(ledger_err("invalid LAN address")); }
+        self.network.observe_lan_peer(parse_multiaddr(&address)?)?;
+        Ok(())
+    }
+
+    pub fn set_public_directory(&self, text: String) -> FfiResult<u32> {
+        Ok(self.network.set_public_directory(&text)?)
+    }
+
+    pub fn bootstrap_peers(&self) -> Vec<String> {
+        self.network.bootstrap().iter().map(ToString::to_string).collect()
+    }
+
+    pub fn set_bootstrap_peers(&self, addresses: Vec<String>) -> FfiResult<()> {
+        self.network.set_bootstrap(parse_bootstrap(&addresses)?)?;
+        Ok(())
     }
 
     /// This node's PeerId, base58-encoded (libp2p's standard text form).
@@ -249,7 +277,7 @@ impl FfiP2pNode {
     }
 
     /// Publishes this node's own current avatar content id into the
-    /// public DHT, keyed by its own peer id — the pointer, not the avatar
+    /// Spirit DHT, keyed by its own peer id — the pointer, not the avatar
     /// bytes themselves (those still need a live connection via
     /// `fetch_blob`, same as before). Re-run periodically (DHT records
     /// expire) and whenever the avatar changes. Answered by an
@@ -434,6 +462,26 @@ impl FfiP2pNode {
     fn send(&self, command: Command) -> FfiResult<()> {
         self.command_tx.send(command).map_err(|_| FfiError::P2p {
             reason: "the p2p node has shut down".to_string(),
+        })
+    }
+}
+
+fn parse_bootstrap(addresses: &[String]) -> FfiResult<Vec<Multiaddr>> {
+    if addresses.len() > 32 || addresses.iter().any(|s| s.len() > 512) {
+        return Err(ledger_err("invalid bootstrap list"));
+    }
+    parse_multiaddrs(addresses)
+}
+
+impl FfiP2pNode {
+    fn from_node(node: P2pNode) -> Arc<Self> {
+        // A bad release list must never block LAN, cached peers or explicit pins.
+        let _ = node.network().use_release_directory();
+        Arc::new(Self {
+            network: node.network(),
+            command_tx: node.command_sender(),
+            local_peer_id: node.local_peer_id(),
+            event_loop: Arc::new(AsyncMutex::new(node)),
         })
     }
 }

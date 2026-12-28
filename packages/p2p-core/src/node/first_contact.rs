@@ -11,15 +11,21 @@ use spiritchat_crypto_core::{
 use std::path::Path;
 
 fn phone(identity: &IdentityKeyPair, dir: &Path) -> P2pNode {
+    phone_with_tls(identity, dir, None)
+}
+
+pub(super) fn phone_with_tls(identity: &IdentityKeyPair, dir: &Path, tls: Option<libp2p::websocket::tls::Config>) -> P2pNode {
     let seed = identity.to_bytes();
-    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false).unwrap();
+    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false, false, tls).unwrap();
     swarm.behaviour_mut().mdns = None.into();
     let local_peer_id = *swarm.local_peer_id();
     let (secret, public) = mix::routing_keypair_from_seed(&seed);
     let (command_tx, commands) = mpsc::unbounded_channel();
     let (events, event_rx) = mpsc::unbounded_channel();
+    let peers = bootstrap::Peers::open(local_peer_id, &dir.join("ledger.redb"), vec![]).unwrap();
+    let network = peers.control.clone();
     let task = tokio::spawn(run_event_loop(
-        swarm,
+        swarm, peers,
         ChainStore::open(&dir.join("ledger.redb")).unwrap(),
         mailbox::MailboxStore::open(&dir.join("mailbox.redb")).unwrap(),
         secret,
@@ -28,7 +34,7 @@ fn phone(identity: &IdentityKeyPair, dir: &Path) -> P2pNode {
         events,
     ));
     P2pNode {
-        local_peer_id,
+        network, local_peer_id,
         command_tx,
         event_rx,
         _task: task,
@@ -116,6 +122,72 @@ async fn first_encrypted_message_over_a_reserved_circuit() {
         matches!(e, P2pEvent::PeerConnected(p) if p == bob_peer).then_some(())
     })
     .await;
+    exchange(alice, bob, alice_id, bob_id, keys).await;
+}
+
+#[tokio::test]
+async fn wss_fallback_validates_tls_and_delivers_encrypted_first_contact() {
+    use libp2p::websocket::tls;
+    let ip = routed_source_address("0.0.0.0:0", "192.0.2.1:9").expect("test host IPv4 route");
+    let ca = rcgen::generate_simple_self_signed(vec![ip.to_string()]).unwrap();
+    let bind = std::net::SocketAddr::new(ip, 0);
+    let listener = crate::WssListener::from_pem(bind, ca.cert.pem().as_bytes(),
+        ca.key_pair.serialize_pem().as_bytes()).unwrap();
+    let mut trust = tls::Config::builder();
+    trust.add_trust(&tls::Certificate::new(ca.cert.der().to_vec())).unwrap();
+    let tls = trust.finish();
+    let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut relay = P2pNode::spawn_network_with_wss([34; 32], dirs[0].path().join("ledger.redb"),
+        crate::NetworkConfig { mdns: false, serve_circuits: true, ..Default::default() }, Some(listener)).unwrap();
+    let relay_id = relay.local_peer_id();
+    let wss = wait_for(&mut relay, "WSS address", |event| match event {
+        P2pEvent::ListeningOn(a) if matches!(a.iter().last(), Some(Protocol::Wss(_))) =>
+            Some(a.with_p2p(relay_id).unwrap()),
+        _ => None,
+    }).await;
+
+    // Real production client roots must reject the ephemeral test certificate.
+    let mut stranger = phone(&IdentityKeyPair::generate(&mut OsRng), dirs[1].path());
+    stranger.command(Command::Dial { peer: relay_id, known_addresses: vec![wss.clone()] }).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(event) = stranger.next_event().await {
+            match event {
+                P2pEvent::PeerConnected(_) => panic!("untrusted TLS accepted"),
+                P2pEvent::DialFailed { peer: Some(p), .. } if p == relay_id => return,
+                _ => {}
+            }
+        }
+        panic!("client exited before TLS check");
+    }).await.unwrap();
+    stranger.command(Command::Shutdown).unwrap();
+
+    // Both clients have no direct listener. An unresponsive TCP endpoint
+    // must not delay the concurrent TLS route for the same PeerId.
+    let blackhole = std::net::TcpListener::bind((ip, 0)).unwrap();
+    let blocked = Multiaddr::from(ip).with(Protocol::Tcp(blackhole.local_addr().unwrap().port()))
+        .with_p2p(relay_id).unwrap();
+    let bob_id = IdentityKeyPair::generate(&mut OsRng);
+    let mut bob = phone_with_tls(&bob_id, dirs[2].path(), Some(tls.clone()));
+    let keys = cards(&bob, &bob_id);
+    bob.network().set_bootstrap(vec![blocked, wss.clone()]).unwrap();
+    let path = wait_for(&mut bob, "WSS relay reservation", |event| match event {
+        P2pEvent::ListeningOn(a) if a.to_string().starts_with(&format!("{wss}/p2p-circuit/")) => Some(a),
+        _ => None,
+    }).await;
+    let saved = std::fs::read_to_string(dirs[2].path().join("ledger.peers")).unwrap();
+    assert!(saved.contains(&wss.to_string()));
+    assert_eq!(saved.lines().count(), 1);
+    let alice_id = IdentityKeyPair::generate(&mut OsRng);
+    let mut alice = phone_with_tls(&alice_id, dirs[3].path(), Some(tls));
+    let peer = bob.local_peer_id();
+    // Model a pending direct dial from Kademlia. A newly resolved circuit
+    // must not be discarded just because the silent socket is still open.
+    let silent = Multiaddr::from(ip).with(Protocol::Tcp(blackhole.local_addr().unwrap().port()));
+    alice.command(Command::Dial { peer, known_addresses: vec![silent] }).unwrap();
+    alice.command(Command::Dial { peer, known_addresses: vec![path] }).unwrap();
+    wait_for(&mut alice, "WSS circuit only", |e| {
+        matches!(e, P2pEvent::PeerConnected(id) if id == peer).then_some(())
+    }).await;
     exchange(alice, bob, alice_id, bob_id, keys).await;
 }
 
@@ -288,7 +360,7 @@ async fn public_router_with_bootstrap(
         .unwrap()
         .with_behaviour(|key| {
             let id = key.public().to_peer_id();
-            let mut kad = kad::Behaviour::new(id, kad::store::MemoryStore::new(id));
+            let mut kad = kad::Behaviour::with_config(id, kad::store::MemoryStore::new(id), kad::Config::new(behaviour::PRIVATE_DHT_PROTOCOL));
             kad.set_mode(Some(kad::Mode::Server));
             Router {
                 identify: identify::Behaviour::new(identify::Config::new(

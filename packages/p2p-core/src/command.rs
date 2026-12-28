@@ -6,6 +6,10 @@ use spiritchat_ledger_core::{Block, Transaction};
 /// background task driving it (see `node.rs`).
 #[derive(Debug)]
 pub enum Command {
+    #[doc(hidden)]
+    Subscribe { namespace: String, tx: tokio::sync::mpsc::Sender<crate::service::Packet>, done: tokio::sync::oneshot::Sender<crate::Result<()>> },
+    #[doc(hidden)]
+    SendPacket { namespace: String, to: PeerId, bytes: Vec<u8>, done: tokio::sync::oneshot::Sender<crate::Result<()>> },
     /// Opt in per identity. Only confirmed names owned by this node may be advertised.
     ConfigureInternet { enabled: bool, username: Option<String> },
     /// Explicit user action. A provider is a connection hint, never a username owner.
@@ -14,7 +18,7 @@ pub enum Command {
     /// the peer's private DHT record, falling back to locally known addresses.
     Dial { peer: PeerId, known_addresses: Vec<Multiaddr> },
 
-    /// Look up `peer`'s currently-advertised addresses in the public DHT
+    /// Look up `peer`'s currently-advertised addresses in the Spirit DHT
     /// (see `rendezvous.rs`). Answered with
     /// `P2pEvent::PeerAddressesResolved`/`PeerAddressResolutionFailed`.
     ResolvePeerAddresses { peer: PeerId },
@@ -62,7 +66,7 @@ pub enum Command {
 
     /// Publishes this node's own current contact card (an opaque prekey
     /// bundle — see `SetLocalBlob`'s own doc comment for why this crate
-    /// never inspects one) into the public DHT, keyed by
+    /// never inspects one) into the Spirit DHT, keyed by
     /// `owner_identity_public_key` (see `contact_card::record_key_for`)
     /// rather than a fixed blob id fetched over a live connection. Unlike
     /// `SetLocalBlob`, a DHT record survives this node going offline, as
@@ -105,7 +109,7 @@ pub enum Command {
 
     /// Publishes this node's own current avatar *content id* (not the
     /// image bytes — those still need `SetLocalBlob`/`FetchBlob`, since
-    /// they're genuinely content-addressed) into the public DHT, keyed by
+    /// they're genuinely content-addressed) into the Spirit DHT, keyed by
     /// this node's own `PeerId` (see `avatar_pointer::record_key_for`).
     /// Lets a peer discover which content id to `FetchBlob` for even
     /// before ever fetching it directly, and even while this node is
@@ -134,7 +138,7 @@ pub enum Command {
     /// to `first_hop`, same as `SendEnvelope`.
     SendMixPacket { first_hop: PeerId, packet_bytes: Vec<u8> },
 
-    /// Announces this node as a *standing* relay in the public DHT, under
+    /// Announces this node as a *standing* relay in the Spirit DHT, under
     /// the single well-known provider key every node discovers by (see
     /// `public_relay.rs` for why gossip alone can't bootstrap a brand new
     /// install into the mix). Kademlia keeps re-publishing the provider
@@ -148,7 +152,7 @@ pub enum Command {
     /// `P2pEvent::PublicRelayAnnounced`/`PublicRelayAnnouncementFailed`.
     AnnouncePublicRelay,
 
-    /// Enumerates currently-announced standing relays from the public DHT
+    /// Enumerates currently-announced standing relays from the Spirit DHT
     /// and dials any that aren't already connected — the event loop also
     /// runs this by itself whenever its mix-relay directory is empty (see
     /// `run_event_loop`), so a fresh install converges on the mix without

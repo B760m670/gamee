@@ -1,7 +1,7 @@
 //! Publishing/discovering a peer's *current avatar content id* (not the
 //! avatar bytes themselves — those stay genuinely content-addressed and
 //! are still only ever served live via `SetLocalBlob`/`FetchBlob`, the
-//! same as before) in the same public DHT `rendezvous.rs`/`contact_card.rs`
+//! same as before) in the same Spirit DHT `rendezvous.rs`/`contact_card.rs`
 //! already use. Keyed by `PeerId` — mirroring `rendezvous.rs`'s own
 //! address records exactly — rather than an identity public key the way
 //! `contact_card.rs` is, since every avatar call site in the app already

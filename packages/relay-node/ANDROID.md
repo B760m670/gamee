@@ -1,10 +1,9 @@
 # Running a relay on Android (Termux / Ubuntu container)
 
-What a `spiritchat-relay` process needs from the system it runs on, written
-for whoever is setting that system up. Nothing here is Android-specific
-engineering on our side — the binary is an ordinary headless Linux daemon —
-but Android's process and power management make a few of these requirements
-sharper than they would be on a server.
+For the new foreground service see [Spirit Node for Android](../../docs/spirit-node.md).
+This file covers the legacy Linux CLI under Termux/Ubuntu, where Android
+can suspend or kill the process. Use the current source branch. The old
+prebuilt relay release can still use the previous network.
 
 ## What the program is
 
@@ -12,10 +11,6 @@ A single statically linked ARM64 binary. It is a peer in a serverless
 peer-to-peer messenger: it carries other people's already-encrypted traffic
 and never sees plaintext, holds no accounts, and has no API or web UI. It
 runs continuously and talks only to the network.
-
-```
-https://github.com/B760m670/gamee/releases/download/relay/spiritchat-relay-aarch64
-```
 
 Built for `aarch64-unknown-linux-musl` and **statically linked**: it has no
 `NEEDED` entries and loads no shared libraries, so it does not care which
@@ -31,22 +26,11 @@ wherever they listen — 4001 is conventional but far from universal. UDP is
 not optional: QUIC is a first-class transport here and often the only one
 that works between two NAT-ed peers.
 
-**Outbound UDP port 53 to 1.1.1.1 and 1.0.0.1, with TXT records intact.**
-This one is easy to get wrong. The binary does **not** use the system
-resolver or `/etc/resolv.conf`; it has Cloudflare's addresses compiled in,
-because the platforms it targets do not reliably have a readable resolver
-config. It also depends specifically on **TXT** lookups — the public
-bootstrap addresses are `/dnsaddr/...`, which resolve through a three-level
-chain of TXT records. An environment that answers A records but strips TXT
-will leave the node unable to join the network at all, with no obvious
-symptom beyond dial timeouts. Worth testing directly:
-
-```sh
-dig +short TXT _dnsaddr.bootstrap.libp2p.io @1.1.1.1
-```
-
-Four `dnsaddr=/dnsaddr/...` lines means this is fine. Empty output means it
-is not, and nothing else will work until it is.
+**A way to meet another peer.** Use one or more `--bootstrap` addresses
+with `--save-bootstrap`, a previously authenticated peer, or LAN discovery.
+Numeric addresses work without DNS. DNS names use the operating system
+resolver configuration when available. Android containers often lack
+this configuration. No specific domain or resolver is required.
 
 **A listen port it can bind on TCP and UDP.** Pick anything above 1024;
 Android does not allow binding lower ports without root. 4001 is the
@@ -165,10 +149,9 @@ peer connected: ...
 announced as a standing relay in the DHT
 ```
 
-`peer connected` is the one that matters: it means the node reached the
-public DHT. Without it the node is running but alone, and the `dial FAILED`
-lines above it say why — they are printed in full for the first twenty
-failures precisely so that this case is diagnosable.
+`peer connected` confirms a connection. A compatible peer is also
+needed to bootstrap the scoped DHT. Check the configured seed and
+the first `dial FAILED` lines if the node stays alone.
 
 `announced as a standing relay in the DHT` means other nodes can now
 discover it. It does not appear on a node with no peers.

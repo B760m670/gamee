@@ -8,6 +8,10 @@ description = "A headless SpiritChat peer for always-on machines: the exact same
 name = "spiritchat-relay"
 path = "src/main.rs"
 
+[[bin]]
+name = "spirit-node"
+path = "src/spirit_node.rs"
+
 [dependencies]
 spiritchat-p2p-core = { path = "../p2p-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
