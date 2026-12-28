@@ -1,0 +1,75 @@
+name: Stage signed Spirit Node 0.4 for Android
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths: ['.github/workflows/spirit-node-04-release.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  stage:
+    if: github.repository == 'B760m670/gamee'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 200458d70faec522a55078a8cd52b9aa0dfb8534
+      DIFF: f044d83d48d10cedea7b49dad7b62534430bf393
+      APK: SpiritNode-4.apk
+      DIGEST: 654bce9df6f220d09dcb020b4f1f6003fc4db85b3e203eb29abf56ef26161dcc
+    steps:
+      - name: Verify Android job and reconstruct the locally signed APK
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161433533220" | jq -e '
+            .head_sha == env.SOURCE and .name == "android" and .conclusion == "success" and .run_id == 52204431350'
+          gh run download 52204431350 -R "$GITHUB_REPOSITORY" -n spirit-node-android-unsigned -D package
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$DIFF" -H "Accept: application/vnd.github.raw+json" > signed.diff
+          test "$(git hash-object signed.diff)" = "$DIFF"
+          cd package
+          mv SpiritNode-release-unsigned.apk "$APK"
+          echo "c776f5ae854527334f565dfbb7f592795bb7b50e236111909da6528283c61317  $APK" | sha256sum -c -
+          git apply -p2 --binary --include="$APK" ../signed.diff
+          echo "$DIGEST  $APK" > "$APK.sha256"
+          sha256sum -c "$APK.sha256"
+      - name: Verify package, signer and the existing preview channel before uploading
+        working-directory: package
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs "$APK" | tee verified.txt
+          grep -iF "1db8f86db20ec08942f63beee21864cb72bd0697c8956060b66de33c55a1c94f" verified.txt
+          "$tools/aapt2" dump badging "$APK" > manifest.txt
+          head -n 1 manifest.txt
+          grep -F "package: name='org.spirit.node.preview' versionCode='4' versionName='0.4-preview'" manifest.txt
+          release="repos/$GITHUB_REPOSITORY/releases/499923291"
+          gh api "$release" | jq -e '
+            (.draft | not) and .prerelease and .tag_name == "spirit-node-android"
+            and .name == "Spirit Node 0.3 Preview для Android"
+            and any(.assets[]; .name == "SpiritNode-3.apk" and .digest == "sha256:4765763a37dd6c6a5086bfbf483fce5054eefbe345fbb0ad1d322f5d663949c3")
+            and all(.assets[]; .name != env.APK and .name != (env.APK + ".sha256"))'
+          gh release upload spirit-node-android "$APK" "$APK.sha256" -R "$GITHUB_REPOSITORY"
+          gh api "$release/assets" | jq -e '
+            any(.[]; .name == env.APK and .size == 41059785 and .digest == ("sha256:" + env.DIGEST) and .state == "uploaded")
+            and any(.[]; .name == (env.APK + ".sha256") and .state == "uploaded")'
+          cat > notes.md <<'END'
+          **Spirit Node 0.4 Preview для Android** · Android 8 и новее · ARM64 и x86-64
+
+          Установите Spirit Node только на устройствах, которые будут поддерживать сеть. Пользователям мессенджера достаточно SpiritChat.
+
+          - Если установлена версия 0.3, откройте «Обновления» и подтвердите установку новой версии, когда она появится в канале. Удаление приложения приводит к потере локального ключа.
+          - Для первой установки выберите **SpiritNode-4.apk** в разделе **Assets**. После установки откройте приложение, разрешите уведомления и нажмите «Запустить узел». Порт и адреса можно оставить по умолчанию.
+          - В 0.4 добавлено системное обнаружение соседей по Wi-Fi для совместимых сборок. Ручные параметры собраны в разделе «Настройки подключения».
+          - Автоматическое подключение через разные сети требует доступного маршрута. Запуск узла за NAT сам по себе такого маршрута не создаёт. Список публичных операторов пока пуст.
+
+          [Инструкция оператора](https://github.com/B760m670/gamee/blob/codex/spirit-independent-network/docs/spirit-node.md) · [Исходники 0.4](https://github.com/B760m670/gamee/tree/200458d70faec522a55078a8cd52b9aa0dfb8534) · [Проверки](https://github.com/B760m670/gamee/actions/runs/52204431350)
+
+          SHA-256 файла SpiritNode-4.apk
+
+          ```
+          654bce9df6f220d09dcb020b4f1f6003fc4db85b3e203eb29abf56ef26161dcc
+          ```
+          END
+          gh release edit spirit-node-android --title "Spirit Node 0.4 Preview для Android" --notes-file notes.md -R "$GITHUB_REPOSITORY"
