@@ -112,7 +112,9 @@ def send(message):
     for n in tree.iter('node'):
         if n.get('package') == APP and n.get('class') == 'android.widget.EditText':
             assert message not in n.get('text',''), 'The message is still in the input'
-    for status in ('Принято нодой собеседника', 'Принято ретранслятором', 'В очереди', 'Отправляется'):
+    if 'Принято нодой собеседника' in ET.tostring(tree, encoding='unicode'):
+        raise RuntimeError('Verbose transport status still visible inside the message')
+    for status in ('Получено устройством', 'Принято ретранслятором', 'В очереди', 'Отправляется'):
         if status in ET.tostring(tree, encoding='unicode'):
             print('Observed', status, flush=True)
 
@@ -175,6 +177,16 @@ try:
     view('HelloFromSecond')
     view('ReplyFromFirst')
     send('AfterAcceptance')
+    # This emulator contains only two disposable test accounts and test messages.
+    (ROOT / 'android-dialog.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    view('AfterAcceptance', True)
+    # Android may capitalize the native dialog button.
+    time.sleep(1)
+    adb('shell', 'uiautomator', 'dump', XML)
+    alert = ET.fromstring(adb('exec-out', 'cat', XML))
+    if not any(n.get('text', '').lower() == 'закрыть' for n in alert.iter('node')):
+        raise RuntimeError('Tapping a sent text did not show its delivery details')
+    print('Observed on-demand delivery details', flush=True)
     fresh_launch()
     accounts()
     view('Без имени', True)

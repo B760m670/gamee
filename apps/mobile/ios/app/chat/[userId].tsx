@@ -129,17 +129,17 @@ export default function ChatScreen() {
         }
       />
 
-      {ready && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
+      {ready && (!request || contact) && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
-          <Text style={s.noticeText}>Для первого сообщения разрешите прямую доставку в настройках конфиденциальности. Собеседник должен быть в сети.</Text>
+          <Text style={s.noticeText}>Чтобы начать чат, разрешите прямую доставку.</Text>
           <Ionicons name="chevron-forward" size={16} color="#77adff" />
         </Pressable>
       )}
-      {ready && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
+      {ready && (!request || contact) && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/network')} accessibilityRole="button">
           <Text style={s.noticeText}>{discoverable
-            ? 'Нет связи с устройством. Оставьте SpiritChat открытым на обоих телефонах и проверьте маршрут в разделе «Сеть».'
-            : 'Устройство не подключено. Для разных сетей включите обнаружение через интернет на обоих телефонах.'}</Text>
+            ? 'Пока нет связи с собеседником. Проверить подключение'
+            : 'Для связи из разных сетей включите обнаружение через интернет.'}</Text>
           <Ionicons name="chevron-forward" size={16} color="#77adff" />
         </Pressable>
       )}
@@ -175,7 +175,7 @@ const s = StyleSheet.create({
   headerTitle:  { color: '#fff', fontSize: 17, fontWeight: '600' },
   headerRight:  { width: BTN_H, alignItems: 'flex-end' },
 
-  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 8, padding: 12, gap: 6, backgroundColor: '#122039', borderRadius: 14 },
+  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 6, backgroundColor: '#141d2b', borderRadius: 14 },
   noticeText: { flex: 1, color: '#bad7ff', fontSize: 14, lineHeight: 19 },
   emptyChat: { transform: [{ scaleY: -1 }], alignItems: 'center', paddingTop: 60 },
   emptyText: { color: '#52525b', fontSize: 15 },

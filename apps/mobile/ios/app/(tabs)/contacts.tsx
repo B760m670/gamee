@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { QrCodeModal } from '../../components/QrCodeModal'
 import { View, Text, Pressable, Alert, StyleSheet } from 'react-native'
 import { FlashList } from '@shopify/flash-list'
 import { Ionicons } from '@expo/vector-icons'
@@ -12,6 +14,7 @@ import { useContactsStore, type Contact } from '../../store/contacts'
 // were added); tapping a contact opens the chat directly, carrying the
 // saved key material the same way a search result does.
 export default function ContactsScreen() {
+  const [qrVisible, setQrVisible] = useState(false)
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const contacts = useContactsStore(s => s.contacts)
@@ -47,15 +50,19 @@ export default function ContactsScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
         <Text style={s.title}>Контакты</Text>
+        <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityLabel="Мой QR-код и сканер" accessibilityRole="button">
+          <Ionicons name="qr-code-outline" size={23} color="#4597ff" />
+        </Pressable>
       </View>
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
 
       {list.length === 0 ? (
         <View style={s.empty}>
-          <Ionicons name="person-add-outline" size={56} color="#27272a" />
-          <Text style={s.emptyText}>Сохранённые контакты появятся здесь</Text>
-          <Text style={s.emptyHint}>
-            Откройте «Чаты» и отсканируйте QR-код, вставьте ссылку или найдите собеседника по точному @имени.
-          </Text>
+          <Ionicons name="person-add-outline" size={48} color="#8e8e93" />
+          <Text style={s.emptyText}>Пока нет контактов</Text>
+          <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityRole="button">
+            <Text style={s.action}>Добавить по QR-коду</Text>
+          </Pressable>
         </View>
       ) : (
         <FlashList
@@ -86,8 +93,8 @@ export default function ContactsScreen() {
 
 const s = StyleSheet.create({
   root:   { flex: 1, backgroundColor: '#000000' },
-  header: { paddingHorizontal: 20, paddingVertical: 16 },
-  title:  { color: '#ffffff', fontSize: 28, fontWeight: '800' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
+  title:  { color: '#ffffff', fontSize: 28, fontWeight: '700' },
 
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -96,9 +103,9 @@ const s = StyleSheet.create({
   rowPressed:  { backgroundColor: '#1a1a1e' },
   rowText:     { flex: 1, gap: 2 },
   rowTitle:    { color: '#fff', fontSize: 16, fontWeight: '600' },
-  rowSubtitle: { color: '#52525b', fontSize: 13, fontVariant: ['tabular-nums'] },
+  rowSubtitle: { color: '#929298', fontSize: 13, fontVariant: ['tabular-nums'] },
 
   empty:     { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32, paddingTop: 40 },
-  emptyText: { color: '#a1a1aa', fontSize: 16, textAlign: 'center' },
-  emptyHint: { color: '#52525b', fontSize: 13, textAlign: 'center', lineHeight: 18 },
+  emptyText: { color: '#f2f2f7', fontSize: 20, fontWeight: '600', textAlign: 'center' },
+  action: { color: '#59a4ff', fontSize: 17, fontWeight: '500', paddingVertical: 10 },
 })

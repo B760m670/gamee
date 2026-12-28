@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppState, DeviceEventEmitter, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native'
 import { requireNativeModule } from 'expo-modules-core'
-import { Ionicons } from '@expo/vector-icons'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SettingsRow } from './SettingsRow'
 
@@ -21,11 +20,8 @@ const version = native.version()
 
 export function UpdatesRow() {
   return (
-    <SettingsRow onPress={() => DeviceEventEmitter.emit(OPEN)}>
-      <View style={s.icon}><Ionicons name="cloud-download-outline" size={18} color="white" /></View>
-      <Text style={s.label}>Обновления</Text>
-      <Ionicons name="chevron-forward" size={16} color="#79797f" />
-    </SettingsRow>
+    <SettingsRow title="Обновления" color="#269961" icon="cloud-download"
+      separator onPress={() => DeviceEventEmitter.emit(OPEN)} />
   )
 }
 
@@ -171,7 +167,6 @@ export function AndroidUpdates() {
 }
 
 const s = StyleSheet.create({
-  icon: { backgroundColor: '#278358', borderRadius: 8, width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   label: { flex: 1, color: '#fff', fontSize: 17 },
   shade: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000a', padding: 20 },
   card: { width: '100%', maxWidth: 440, backgroundColor: '#1c1c1e', borderRadius: 24, padding: 22 },

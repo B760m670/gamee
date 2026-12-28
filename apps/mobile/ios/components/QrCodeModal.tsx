@@ -109,7 +109,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal backdropColor="#000000" visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[s.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
 
         {scanning ? (
@@ -162,12 +162,12 @@ export function QrCodeModal({ visible, onClose }: Props) {
                 />
               </View> : waiting ? <ActivityIndicator size="large" color="#77adff" /> : null}
               <Text style={s.shareHint}>{via
-                ? 'Интернет-QR готов. В коде есть адрес ретранслятора. Оставьте приложение открытым.'
-                : waiting ? 'Ждём адрес ретранслятора. Интернет-QR появится автоматически.'
-                  : internet ? 'В этом коде только ключ. Для связи через разные сети дождитесь интернет-QR.'
-                  : 'В коде только ключ контакта. Для связи через LTE включите обнаружение через интернет.'}</Text>
+                ? 'Код для связи через интернет готов. Оставьте приложение открытым.'
+                : waiting ? 'Готовим код для связи через интернет…'
+                  : internet ? 'Пока можно добавить контакт. Код для связи через интернет появится автоматически.'
+                  : 'Этот код добавляет контакт. Для связи из разных сетей включите обнаружение через интернет.'}</Text>
               {waiting && <Pressable hitSlop={6} onPress={() => setKeyOnly(true)}>
-                <Text style={s.pillLabel}>Показать только ключ</Text>
+                <Text style={s.pillLabel}>Показать код контакта</Text>
               </Pressable>}
               {!via && (
                 <Pressable hitSlop={8} onPress={() => { onClose(); router.push('/settings/network') }}>

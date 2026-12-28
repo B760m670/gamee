@@ -167,7 +167,7 @@ export function AvatarEditorModal({ uri, onDone, onCancel }: Props) {
     `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0`
 
   return (
-    <Modal visible={!!uri} animationType="slide" presentationStyle="fullScreen">
+    <Modal backdropColor="#000000" visible={!!uri} animationType="slide" presentationStyle="fullScreen">
       <View style={[s.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
 
         {/* Cancel / Done */}

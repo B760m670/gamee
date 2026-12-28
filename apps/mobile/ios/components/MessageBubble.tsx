@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react'
-import { Pressable, View, Text, StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { Alert, Pressable, View, Text, StyleSheet } from 'react-native'
 import type { ChatMessage } from '../store/chat'
 import { chatMediaPath } from '../modules/spiritchat-crypto-core'
 import { MediaViewer, SaveAttachment } from './MediaViewer'
@@ -19,15 +20,28 @@ function formatTime(epochMs: number): string {
   return `${hh}:${mm}`
 }
 
-const sendStatusLabel: Record<ChatMessage['status'], string> = {
-  sending: 'Отправляется',
-  queued: 'В очереди',
-  relayAccepted: 'Принято ретранслятором',
-  peerAccepted: 'Принято нодой собеседника',
-  sent: 'Отправлено',
-}
+// A transport acknowledgement is not a read receipt.
+const delivery = {
+  sending: { icon: 'ellipsis-horizontal', label: 'Отправляется', detail: 'Передаём сообщение…' },
+  queued: { icon: 'time-outline', label: 'В очереди', detail: 'Сообщение сохранено на этом устройстве и ждёт отправки.' },
+  relayAccepted: { icon: 'cloud-done-outline', label: 'Принято ретранслятором', detail: 'Сообщение передано дальше. Устройство собеседника ещё не подтвердило получение.' },
+  peerAccepted: { icon: 'checkmark-done', label: 'Получено устройством', detail: 'Устройство собеседника приняло сообщение. Статус прочтения неизвестен.' },
+  sent: { icon: 'checkmark', label: 'Отправлено', detail: 'Подтверждения получения нет.' },
+} as const
 
 function MessageBubbleBase({ msg, onLongPress }: Props) {
+  const status = msg.outgoing ? delivery[msg.status] : null
+  const time = formatTime(msg.at)
+
+  function showStatus() {
+    if (!status) return
+    const reason = msg.queueReason
+    Alert.alert(status.label, status.detail, [
+      ...(msg.status === 'queued' && reason ? [{ text: 'Подробнее', onPress: () => Alert.alert('Причина задержки', reason) }] : []),
+      { text: 'Закрыть', style: 'cancel' },
+    ])
+  }
+
   const [viewing, setViewing] = useState(false)
   const media = useMemo(() => {
     if (!msg.media) return null
@@ -45,9 +59,10 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
           s.bubble, msg.outgoing ? s.bubbleMine : s.bubbleOther,
           isThumb && s.bubbleThumb,
         ]}
-        onPress={isThumb ? () => setViewing(true) : undefined}
-        accessibilityRole={isThumb ? 'button' : undefined}
+        onPress={isThumb ? () => setViewing(true) : status && !media ? showStatus : undefined}
+        accessibilityRole={isThumb || (status && !media) ? 'button' : undefined}
         accessibilityLabel={isThumb ? (media.mime.startsWith('video/') ? 'Открыть видео' : 'Открыть фото') : undefined}
+        accessibilityHint={status && !media ? 'Показать статус сообщения' : undefined}
         onLongPress={onLongPress ? () => onLongPress(msg) : undefined}
         delayLongPress={350}
       >
@@ -65,13 +80,13 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
         ) : (
           <Text style={s.text}>{msg.text}</Text>
         )}
-        <View style={[s.meta, isThumb && s.metaThumb]}>
-          <Text style={s.time}>{formatTime(msg.at)}</Text>
-          {msg.outgoing ? <Text style={s.time}>{sendStatusLabel[msg.status]}</Text> : null}
-        </View>
-        {msg.outgoing && msg.status === 'queued' && msg.queueReason ? (
-          <Text style={s.queueReason}>{msg.queueReason}</Text>
-        ) : null}
+        <Pressable style={[s.meta, isThumb && s.metaThumb]} disabled={!status}
+          onPress={showStatus} hitSlop={5}
+          accessibilityRole={status ? 'button' : undefined}
+          accessibilityLabel={status ? time + ', ' + status.label : time}>
+          <Text style={[s.time, (msg.outgoing || isThumb) && s.lightTime]}>{time}</Text>
+          {status && <Ionicons name={status.icon} size={16} color="#fff" />}
+        </Pressable>
       </Pressable>
       {viewing && media && <MediaViewer media={media} onClose={() => setViewing(false)} />}
     </View>
@@ -86,11 +101,11 @@ const s = StyleSheet.create({
   wrapOther: { alignItems: 'flex-start' },
   bubble: {
     maxWidth: '78%', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7,
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 6,
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: 6, rowGap: 2,
   },
   voice: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bubbleThumb: { padding: 3, gap: 0 },
-  bubbleMine:  { backgroundColor: '#2f7bff', borderBottomRightRadius: 5 },
+  bubbleMine:  { backgroundColor: '#2879ed', borderBottomRightRadius: 5 },
   bubbleOther: { backgroundColor: '#1c1c1e', borderBottomLeftRadius: 5 },
   text: { color: '#fff', fontSize: 16, lineHeight: 21 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 'auto' },
@@ -99,6 +114,6 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 10,
     paddingHorizontal: 6, paddingVertical: 2,
   },
-  queueReason: { width: '100%', color: 'rgba(255,255,255,0.8)', fontSize: 12 },
-  time: { color: 'rgba(255,255,255,0.6)', fontSize: 11 },
+  time: { color: '#aaaab1', fontSize: 11, fontVariant: ['tabular-nums'] },
+  lightTime: { color: 'rgba(255,255,255,0.87)' },
 })

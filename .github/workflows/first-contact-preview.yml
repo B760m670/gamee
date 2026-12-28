@@ -69,6 +69,9 @@ jobs:
           APP=build/App.xcarchive/Products/Applications/SpiritChat.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = com.mysocialapp.mobile.preview
           test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "$IPHONEOS_DEPLOYMENT_TARGET"
+          # Check the native surface beneath the navigator in the actual archive.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIUserInterfaceStyle' "$APP/Info.plist")" = Dark
+          test "$(/usr/libexec/PlistBuddy -c 'Print :RCTRootViewBackgroundColor' "$APP/Info.plist")" = 4278190080
           mkdir Payload
           cp -R "$APP" Payload/
           zip -qry SpiritChat-preview.ipa Payload

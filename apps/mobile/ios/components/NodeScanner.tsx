@@ -30,7 +30,7 @@ export function NodeScanner({ onScan }: { onScan: (address: string) => void }) {
     <Pressable accessibilityRole="button" onPress={start}>
       <Text style={styles.action}>Сканировать QR-код узла</Text>
     </Pressable>
-    {open && <Modal visible onRequestClose={close} animationType="slide">
+    {open && <Modal backdropColor="#000000" visible onRequestClose={close} animationType="slide">
       <View style={styles.wrap}>
         <CameraView style={StyleSheet.absoluteFill} facing="back"
           barcodeScannerSettings={{ barcodeTypes: ['qr'] }}

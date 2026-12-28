@@ -90,8 +90,7 @@ export default function RequestsScreen() {
         ListHeaderComponent={
           requests.length > 0 ? (
             <Text style={s.hint}>
-              Люди не из ваших контактов. Сообщения уже пришли — они просто не попадают в чаты,
-              пока вы не согласитесь.
+              Переписка появится в чатах, когда вы примете запрос.
             </Text>
           ) : null
         }

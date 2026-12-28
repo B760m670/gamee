@@ -11,8 +11,7 @@ export default function WelcomeScreen() {
       <View style={s.titleBlock}>
         <Text style={s.title}>SpiritChat</Text>
         <Text style={s.subtitle}>
-          Децентрализованный мессенджер без серверов. Твой аккаунт — это криптографическая
-          идентичность на этом устройстве, а не запись в чьей-то базе данных.
+          Общайтесь без номера телефона. Для входа на другом устройстве сохраните фразу восстановления.
         </Text>
       </View>
 
@@ -39,15 +38,15 @@ const s = StyleSheet.create({
 
   titleBlock: { marginTop: 40 },
   title:      { color: '#ffffff', fontSize: 34, fontWeight: '700', textAlign: 'center', marginBottom: 16 },
-  subtitle:   { color: '#71717a', fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  subtitle:   { color: '#a0a0a7', fontSize: 16, lineHeight: 22, textAlign: 'center' },
 
   buttons: { gap: 12 },
-  btn:     { borderRadius: 14, paddingVertical: 17, alignItems: 'center' },
+  btn:     { borderRadius: 20, paddingHorizontal: 12, paddingVertical: 17, alignItems: 'center' },
   btnPressed: { opacity: 0.8 },
 
   btnPrimary:     { backgroundColor: '#2f7bff' },
   btnPrimaryText: { color: '#ffffff', fontWeight: '700', fontSize: 17 },
 
   btnSecondary:     { backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272a' },
-  btnSecondaryText: { color: '#2f7bff', fontWeight: '600', fontSize: 16 },
+  btnSecondaryText: { textAlign: 'center', color: '#4597ff', fontWeight: '600', fontSize: 16 },
 })

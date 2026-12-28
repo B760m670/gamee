@@ -102,8 +102,8 @@ export default function ContactPreview() {
             <Text selectable style={s.fingerprint}>{peer.peerFingerprint}</Text>
             <Text style={s.text}>Сверьте эти цифры с собеседником по другому каналу или при встрече.</Text>
             <Text style={s.detail}>{route
-              ? 'Подключение через ретранслятор из QR-кода начнётся при открытии чата с разрешённой прямой доставкой. Узел увидит ваш IP и факт связи.'
-              : 'Ключ прочитан. Связь с устройством ещё не проверена. Для разных сетей попросите QR-код с адресом ретранслятора.'}</Text>
+              ? 'Если разрешена прямая доставка, при открытии чата ретранслятор увидит ваш IP и факт связи.'
+              : 'Для подключения из другой сети может понадобиться новый QR-код с включённым обнаружением через интернет.'}</Text>
             {!direct && <Pressable hitSlop={8} style={route ? s.button : undefined} onPress={() => router.push('/settings/privacy')}>
               <Text style={route ? s.primary : s.action}>Настроить прямую доставку</Text>
             </Pressable>}
