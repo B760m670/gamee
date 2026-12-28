@@ -251,9 +251,17 @@ final class P2pSession {
   /// `session(forSlot:)` for a re-created slot starts a genuinely fresh
   /// node instead of reusing this one's now-meaningless connections/DHT
   /// state. Safe to call even if no node was ever started for `slot`.
-  static func stop(slot: Int) {
+  static func stop(slot: Int) throws {
     lock.lock()
     defer { lock.unlock() }
+    // A removed identity may be restored into the same slot later.
+    // Keep the public ledger, but never restore the old relay opt-in.
+    // Also cover a node that failed to start (no live FFI session).
+    let consent = ledgerDatabasePath(slot: slot)
+      .deletingPathExtension().appendingPathExtension("volunteer")
+    if FileManager.default.fileExists(atPath: consent.path) {
+      try FileManager.default.removeItem(at: consent)
+    }
     if let session = sessions.removeValue(forKey: slot) {
       try? session.node.shutdown()
     }
@@ -262,8 +270,8 @@ final class P2pSession {
 
   /// Kept for the one caller (`removeAccountSlot`) that historically
   /// meant "stop the active account's node".
-  static func signOut() {
-    stop(slot: IdentitySession.activeSlot)
+  static func signOut() throws {
+    try stop(slot: IdentitySession.activeSlot)
   }
 
   /// Encodes an event as a plain dictionary for the JS bridge, tagged by

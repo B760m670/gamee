@@ -50,7 +50,7 @@ private func removeAccountSlot(_ slot: Int) throws {
     MiningController.shared.stop()
     MixRelayController.shared.stop()
   }
-  P2pSession.stop(slot: slot)
+  try P2pSession.stop(slot: slot)
   IdentitySession.removeSlot(slot)
   if wasActive, let fallback = IdentitySession.occupiedSlots().first {
     try IdentitySession.switchTo(slot: fallback)

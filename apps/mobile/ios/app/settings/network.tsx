@@ -395,7 +395,7 @@ function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: stri
   function toggle(on: boolean) {
     if (!on) return update(false)
     Alert.alert('Помогать другим участникам?',
-      'Телефон сможет передавать чужие зашифрованные данные через Wi-Fi и мобильную сеть. Это расходует трафик и заряд. Участникам сети будут видны IP и Peer ID этого аккаунта. Настройка сохранится после перезапуска и действует, пока работает узел аккаунта. При переключении прямые соединения могут ненадолго прерваться.',
+      'Телефон сможет передавать чужие зашифрованные данные через Wi-Fi и мобильную сеть. Это расходует трафик и заряд. Участникам сети будут видны IP и Peer ID этого аккаунта. Настройка сохранится после перезапуска. Пока узел работает, он помогает сети даже после переключения на другой аккаунт. При включении и выключении связь может ненадолго прерваться.',
       [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => update(true) }])
   }
   const busy = status?.requested !== status?.enabled
@@ -405,7 +405,7 @@ function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: stri
       <Switch accessibilityLabel="Ретрансляция через этот телефон" value={status?.requested ?? false}
         disabled={!status || busy} onValueChange={toggle} />
     </View>
-    <Text style={s.hint}>Помогает связаться людям без прямого соединения. До двух каналов одновременно, по 128 КиБ и 90 секунд на канал. Передача расходует заряд и мобильный трафик.</Text>
+    <Text style={s.hint}>Помогает связаться людям без прямого соединения. До двух каналов одновременно, по 128 КиБ и 90 секунд на канал. Передача расходует заряд и мобильный трафик. Этот режим работает независимо от поиска по имени.</Text>
     {!status ? <Text style={s.hint}>Ждём запуска узла…</Text> : busy ?
       <Text style={s.hint}>Обновляем подключения…</Text> : status.enabled && <>
       <Text style={s.rowValue}>Каналы сейчас {status.circuits} из 2 · Резервы {status.reservations} из 8</Text>

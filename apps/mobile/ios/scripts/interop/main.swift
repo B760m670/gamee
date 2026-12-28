@@ -12,12 +12,16 @@ let identity = FfiIdentity.generate()
 let node = try FfiP2pNode.spawn(identitySeed: identity.secretBytes(), ledgerDataDir: FileManager.default.currentDirectoryPath + "/swift.redb")
 precondition(!node.volunteerStatus().requested)
 try node.setVolunteerRelay(enabled: true)
+let relayConsent = URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/swift.redb")
+  .deletingPathExtension().appendingPathExtension("volunteer")
+precondition(FileManager.default.fileExists(atPath: relayConsent.path))
 for _ in 0..<150 {
   if node.volunteerStatus().enabled { break }
   Thread.sleep(forTimeInterval: 0.02)
 }
 precondition(node.volunteerStatus().enabled)
 try node.setVolunteerRelay(enabled: false)
+precondition(!FileManager.default.fileExists(atPath: relayConsent.path))
 for _ in 0..<150 {
   if !node.volunteerStatus().enabled { break }
   Thread.sleep(forTimeInterval: 0.02)
