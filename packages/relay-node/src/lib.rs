@@ -42,6 +42,7 @@ struct Config {
     mine_intensity: u8,
     mine: bool,
     mdns: bool,
+    release_seeds: bool,
     save_bootstrap: bool,
 }
 
@@ -53,6 +54,7 @@ Spirit Node (preview)
   --bootstrap MULTIADDR  Direct TCP or QUIC address ending in /p2p/PEER, repeatable
   --save-bootstrap       Replace saved pins with these entries (empty clears pins)
   --no-mdns              Disable LAN discovery
+  --no-release-seeds     Ignore the operator addresses bundled in this release
   --mine                 Opt in to ledger mining on one CPU core
   --mine-intensity 1-100 Percentage of that core, default 25
   --cover-traffic        Opt in to cover traffic
@@ -70,6 +72,7 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
         cover_traffic: legacy,
         mine: legacy,
         mdns: true,
+        release_seeds: true,
         save_bootstrap: false,
         // A quarter of one core by default rather than all of it. The
         // natural place to run a standing relay is a machine that already
@@ -95,6 +98,7 @@ fn parse_args(legacy: bool) -> Result<Config, String> {
             }
             "--save-bootstrap" => config.save_bootstrap = true,
             "--no-mdns" => config.mdns = false,
+            "--no-release-seeds" => config.release_seeds = false,
             "--mine" => config.mine = true,
             "--cover-traffic" => config.cover_traffic = true,
             "--no-cover-traffic" => config.cover_traffic = false,
@@ -212,6 +216,11 @@ pub async fn run(legacy: bool) {
         }
     };
 
+    if config.release_seeds {
+        if let Err(error) = node.network().use_release_directory() {
+            eprintln!("ignoring release seeds: {error}");
+        }
+    }
     if config.save_bootstrap {
         if let Err(error) = node.network().set_bootstrap(config.bootstrap.clone()) {
             eprintln!("cannot save bootstrap list: {error}");

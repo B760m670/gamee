@@ -21,6 +21,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryAddUsageDescription": "SpiritChat сохраняет выбранные вами фото и видео из чатов в медиатеку.",
+        "NSBonjourServices": ["_spirit-v1._tcp"],
         "NSLocalNetworkUsageDescription": "SpiritChat ищет устройства поблизости и подключается к ним в вашей локальной сети.",
         "NSMicrophoneUsageDescription": "$(PRODUCT_NAME) запрашивает доступ к микрофону для записи голосовых сообщений."
       }

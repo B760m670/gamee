@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 @contextmanager
 def node(path, *args):
-    process = subprocess.Popen([sys.argv[1], "--data-dir", str(path), "--no-mdns", *args],
+    process = subprocess.Popen([sys.argv[1], "--data-dir", str(path), "--no-mdns", "--no-release-seeds", *args],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                encoding="utf-8", errors="replace")
     output = queue.Queue()

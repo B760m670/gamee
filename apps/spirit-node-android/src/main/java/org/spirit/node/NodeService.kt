@@ -4,6 +4,8 @@ import android.app.*
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.wifi.WifiManager
+import org.spirit.lan.SpiritLan
 import android.util.AtomicFile
 import java.io.File
 import java.security.SecureRandom
@@ -118,14 +120,21 @@ class NodeService : Service() {
     private suspend fun operate() = coroutineScope {
         val prefs = getSharedPreferences("operator", MODE_PRIVATE)
         val pins = prefs.getString("seeds", "").orEmpty().lines().filter(String::isNotBlank)
+        val discover = prefs.getBoolean("mdns", true)
         val seed = loadIdentity()
         val node = try {
             FfiP2pNode.spawnOperator(seed, File(noBackupFilesDir, "ledger.redb").absolutePath,
-                prefs.getInt("port", 41417).toUShort(), pins, prefs.getBoolean("mdns", true))
+                prefs.getInt("port", 41417).toUShort(), pins, discover)
         } finally {
             seed.fill(0)
         }
+        val multicast = if (!discover) null else runCatching {
+            applicationContext.getSystemService(WifiManager::class.java)
+                ?.createMulticastLock("SpiritNode-mDNS")?.apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        var lan: SpiritLan? = null
         try {
+            if (discover) lan = SpiritLan(this@NodeService) { runCatching { node.observeLanPeer(it) } }
             val id = node.localPeerId()
             val peers = mutableSetOf<String>()
             val addresses = linkedSetOf<String>()
@@ -148,18 +157,25 @@ class NodeService : Service() {
                         else -> continue
                     }
                     ensureActive()
+                    if (discover) {
+                        lan?.update(SpiritLan.port(addresses)?.let { mapOf(id to it) } ?: emptyMap())
+                    }
                     val list = addresses.filter { it.startsWith("/ip4/") || it.startsWith("/ip6/") }
                         .filterNot { it.startsWith("/ip6/fe80:") || it.startsWith("/ip4/169.254.") }
                         .map { "$it/p2p/$id" }
                         .sortedBy { (if (localOnly(it)) 2 else 0) + (if ("/tcp/" in it) 0 else 1) }
                     state.value = Snapshot(if (addresses.isEmpty()) "Ожидание сети" else "Узел работает",
-                        "Соединений  ${peers.size}     Высота цепочки  $height\n\nPeer ID\n$id", true, list)
+                        "Соединений  ${peers.size}     Высота цепочки  $height\n" +
+                        (if (peers.isEmpty()) "Пока нет подключений." else "Есть соединения с другими устройствами или приложениями.") +
+                        "\nВход из другой сети не проверен.\n\nPeer ID\n$id", true, list)
                 }
             } finally {
                 announce.cancel()
                 withContext(NonCancellable) { announce.join() }
             }
         } finally {
+            lan?.update(emptyMap())
+            runCatching { multicast?.release() }
             // Do not reopen redb for the new link until the previous
             // swarm has drained its events and released its file handles.
             withContext(NonCancellable) {

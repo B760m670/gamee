@@ -138,6 +138,16 @@ impl FfiP2pNode {
         Ok(Self::from_node(node))
     }
 
+    pub fn observe_lan_peer(&self, address: String) -> FfiResult<()> {
+        if address.len() > 384 { return Err(ledger_err("invalid LAN address")); }
+        self.network.observe_lan_peer(parse_multiaddr(&address)?)?;
+        Ok(())
+    }
+
+    pub fn set_public_directory(&self, text: String) -> FfiResult<u32> {
+        Ok(self.network.set_public_directory(&text)?)
+    }
+
     pub fn bootstrap_peers(&self) -> Vec<String> {
         self.network.bootstrap().iter().map(ToString::to_string).collect()
     }
@@ -465,6 +475,8 @@ fn parse_bootstrap(addresses: &[String]) -> FfiResult<Vec<Multiaddr>> {
 
 impl FfiP2pNode {
     fn from_node(node: P2pNode) -> Arc<Self> {
+        // A bad release list must never block LAN, cached peers or explicit pins.
+        let _ = node.network().use_release_directory();
         Arc::new(Self {
             network: node.network(),
             command_tx: node.command_sender(),

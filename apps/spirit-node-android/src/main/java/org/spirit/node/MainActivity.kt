@@ -56,6 +56,9 @@ class MainActivity : Activity() {
         row(updates.button)
         val status = label("Остановлен", 18f)
         label("Узел помогает находить участников, пересылает трафик, хранит зашифрованные сообщения и проверяет цепочку. Другие узлы видят ваш адрес. Учитывайте расход батареи и трафика.", 14f)
+        label("Нажмите «Запустить узел». Устройства в одной сети смогут найти его автоматически. Для входящих соединений через интернет нужен доступный маршрут.", 14f)
+        val advanced = row(Button(this).apply { text = "Настройки подключения" })
+        val firstSetting = body.childCount
         label("Порт TCP и QUIC", 16f)
         val port = row(EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
@@ -69,11 +72,18 @@ class MainActivity : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             textSize = 14f
         })
-        label("По одному адресу в строке. Можно начать без адресов и передать свой адрес другим участникам.", 14f)
+        label("Необязательно. По одному адресу в строке для подключения к выбранным узлам.", 14f)
         val mdns = row(CheckBox(this).apply {
             text = "Обнаружение в локальной сети"
             isChecked = prefs.getBoolean("mdns", true)
         })
+        val settings = (firstSetting until body.childCount).map { body.getChildAt(it) }
+        settings.forEach { it.visibility = View.GONE }
+        advanced.setOnClickListener {
+            val show = settings.first().visibility != View.VISIBLE
+            settings.forEach { it.visibility = if (show) View.VISIBLE else View.GONE }
+            advanced.text = if (show) "Скрыть настройки" else "Настройки подключения"
+        }
         val start = row(Button(this).apply {
             text = "Запустить узел"
             setOnClickListener {

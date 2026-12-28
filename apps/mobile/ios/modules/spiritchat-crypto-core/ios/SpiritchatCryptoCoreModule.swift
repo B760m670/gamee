@@ -201,6 +201,16 @@ public class SpiritchatCryptoCoreModule: Module {
             MixRelayController.shared.start()
           }
           P2pSession.interconnect()
+          let listeners = P2pSession.runningSessions().reduce(into: [String: [String]]()) {
+            $0[$1.peerId] = $1.currentListenAddresses()
+          }
+          await MainActor.run {
+            SpiritLan.shared.maintain(listeners) { address in
+              for session in P2pSession.runningSessions() {
+                try? session.node.observeLanPeer(address: address)
+              }
+            }
+          }
           try? await Task.sleep(nanoseconds: 200_000_000)
         }
       }
@@ -251,6 +261,15 @@ public class SpiritchatCryptoCoreModule: Module {
       try session.node.setBootstrapPeers(addresses: addresses)
     }
 
+    Function("p2pSetPublicDirectory") { (peerId: String, text: String) throws -> Int in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId,
+            UserDefaults.standard.bool(forKey: "spiritchat.internet.\(peerId)") else {
+        throw IdentitySessionError.notYetInitialized
+      }
+      return Int(try session.node.setPublicDirectory(text: text))
+    }
+
     Function("p2pInternetEnabled") { () throws -> Bool in
       let session = try requireP2pSession()
       return UserDefaults.standard.bool(forKey: "spiritchat.internet.\(session.peerId)")
@@ -261,6 +280,7 @@ public class SpiritchatCryptoCoreModule: Module {
       guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
       try session.node.configureInternet(enabled: enabled, username: username.isEmpty ? nil : username)
       UserDefaults.standard.set(enabled, forKey: "spiritchat.internet.\(peerId)")
+      if !enabled { _ = try? session.node.setPublicDirectory(text: "") }
     }
 
     Function("p2pFindInternetUsername") { (peerId: String, username: String) throws in

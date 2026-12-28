@@ -34,6 +34,10 @@ fun main() = runBlocking {
                     try {
                         if (round == 0) {
                             check(client.bootstrapPeers().isEmpty())
+                            check(client.setPublicDirectory("# no operators yet") == 0u)
+                            check(runCatching { client.setPublicDirectory(address) }.isFailure)
+                            check(runCatching { client.observeLanPeer(address) }.isFailure)
+                            check(client.bootstrapPeers().isEmpty())
                             client.setBootstrapPeers(listOf(address))
                             check(runCatching { client.setBootstrapPeers(listOf("invalid")) }.isFailure)
                         }

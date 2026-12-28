@@ -214,11 +214,14 @@ async fn main() {
         dir.path().join("ledger.redb"),
         NetworkConfig {
             mdns: false,
-            bootstrap: vec![seed],
+            bootstrap: vec![],
             ..Default::default()
         },
     )
     .unwrap();
+    assert!(node.network().bootstrap().is_empty());
+    // Simulated OS service resolution, followed by real transport + Identify.
+    node.network().observe_lan_peer(seed).unwrap();
     tokio::time::timeout(Duration::from_secs(100), async {
         match role.as_str() {
             "recipient" => recipient(node, id).await,

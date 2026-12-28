@@ -74,6 +74,7 @@ jobs:
           targets: aarch64-apple-ios
       - run: cargo check --locked --lib --manifest-path packages/crypto-core-ffi/Cargo.toml --target aarch64-apple-ios
       - run: swiftc -frontend -parse apps/mobile/ios/modules/spiritchat-crypto-core/ios/*.swift
+      - run: xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.4 -typecheck apps/mobile/ios/modules/spiritchat-crypto-core/ios/SpiritLan.swift
 
   android:
     runs-on: ubuntu-latest
@@ -102,10 +103,10 @@ jobs:
           fi
           command -v cargo-ndk || cargo install cargo-ndk --locked
           bash apps/mobile/ios/scripts/build-android-native.sh
-      - name: Check out 0.2 for upgrade test
+      - name: Check out 0.3 for upgrade test
         uses: actions/checkout@v4
         with:
-          ref: f1dc91de57406cbea6946e1ae9e32c34c7d2a218
+          ref: 1f954021a9c3a24894d560633d5eee4be674cd5b
           persist-credentials: false
           path: baseline
           sparse-checkout: apps/spirit-node-android

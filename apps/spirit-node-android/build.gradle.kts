@@ -11,11 +11,12 @@ android {
         applicationId = "org.spirit.node.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3-preview"
+        versionCode = 4
+        versionName = "0.4-preview"
         ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].java.srcDir(bindings.resolve("java"))
+    sourceSets["main"].java.srcDir(bindings.resolve("../src/main/java/org/spirit/lan"))
     sourceSets["main"].jniLibs.srcDir(bindings.resolve("jniLibs"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

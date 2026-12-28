@@ -13,6 +13,11 @@ link = Path("fixture") / bindings
 link.parent.mkdir(parents=True, exist_ok=True)
 link.symlink_to(bindings.resolve(), target_is_directory=True)
 
+lan = bindings.parent / "src/main/java/org/spirit/lan"
+shared = Path("fixture") / lan
+shared.parent.mkdir(parents=True, exist_ok=True)
+shared.symlink_to(lan.resolve(), target_is_directory=True)
+
 gradle = dest / "build.gradle.kts"
 text = gradle.read_text()
 code = int(re.search(r"versionCode = (\d+)", text)[1])

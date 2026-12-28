@@ -72,7 +72,7 @@ await_log() {
   exit 1
 }
 
-run_in_namespace "$r" "$bin/spirit-node" --no-mdns --port 41417 --data-dir "$work/node" >"$work/node.log" 2>&1 &
+run_in_namespace "$r" "$bin/spirit-node" --no-mdns --no-release-seeds --port 41417 --data-dir "$work/node" >"$work/node.log" 2>&1 &
 operator=$!
 await_log "$work/node.log" 'standing relay up' "$operator"
 peer=$(sed -n 's/.*standing relay up .*peer id //p' "$work/node.log")

@@ -2,6 +2,7 @@ package expo.modules.spiritchatcryptocore
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import org.spirit.lan.SpiritLan
 import android.os.BatteryManager
 import android.util.Log
 import java.io.File
@@ -24,6 +25,12 @@ internal class AndroidSessions(
       ?.createMulticastLock("SpiritChat-mDNS")?.apply { setReferenceCounted(false) }
   }
   private val running = mutableMapOf<Int, Session>()
+  private val lan = SpiritLan(context, ::nearby)
+
+  @Synchronized private fun nearby(address: String) {
+    if (foreground) running.values.forEach { runCatching { it.node.observeLanPeer(address) } }
+  }
+
   private val errors = mutableMapOf<Int, String>()
   private var foreground = false
   private var lastConnect = 0L
@@ -76,6 +83,7 @@ internal class AndroidSessions(
 
     fun configure(enabled: Boolean, name: String) {
       node.configureInternet(enabled, name.ifBlank { null })
+      if (!enabled) node.setPublicDirectory("")
       preferences.edit().putBoolean("internet.$peer", enabled).apply()
     }
 
@@ -189,6 +197,9 @@ internal class AndroidSessions(
   }
 
   private fun power() {
+    lan.update(if (foreground) running.values.mapNotNull { session ->
+      SpiritLan.port(session.addresses)?.let { session.peer to it }
+    }.toMap() else emptyMap())
     val charging = foreground && battery?.isCharging == true
     val selected = if (charging) IdentitySession.activeSlot else -1
     running.forEach { (slot, session) -> session.power(slot == selected) }

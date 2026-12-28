@@ -1,0 +1,2 @@
+# Spirit v1. One verified public TCP or QUIC multiaddr with Peer ID per line.
+# No publicly reachable operators have been confirmed yet.

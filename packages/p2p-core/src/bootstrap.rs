@@ -143,13 +143,147 @@ fn write(path: &Path, data: &str) -> std::io::Result<()> {
     result
 }
 
+// Pure data. Reading the release list never requires an HTTP/DNS lookup.
+const BUNDLED: &str = include_str!("../operator-seeds.txt");
+const MAX_CANDIDATES: usize = 16;
+
+#[derive(Default)]
+struct Discovery {
+    lan: Vec<(Instant, Multiaddr)>,
+    release: Vec<Multiaddr>,
+    directory: Option<(Instant, Vec<Multiaddr>)>,
+}
+
+// Internet rosters must not direct a phone toward its own LAN or arbitrary
+// DNS targets. Accept only numeric unicast addresses and unprivileged ports.
+fn public_endpoint(addr: &Multiaddr) -> bool {
+    let mut parts = addr.iter();
+    let ip_ok = match parts.next() {
+        Some(Protocol::Ip4(ip)) => {
+            let [a, b, c, _] = ip.octets();
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && a != 0
+                && a < 224
+                && !(a == 100 && (64..=127).contains(&b))
+                && !(a == 198 && (b == 18 || b == 19))
+                && !(a == 192 && ((b == 0 && c == 0) || (b == 88 && c == 99)))
+        }
+        Some(Protocol::Ip6(ip)) => {
+            let [a, b, ..] = ip.segments();
+            (0x2000..=0x3fff).contains(&a)
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && a != 0x2002
+                && !(a == 0x3fff && b < 0x1000)
+        }
+        _ => false,
+    };
+    ip_ok
+        && matches!(
+            parts.next(),
+            Some(Protocol::Tcp(1024..) | Protocol::Udp(1024..))
+        )
+}
+
+fn roster(local: PeerId, text: &str) -> Result<Vec<Multiaddr>> {
+    let invalid = || P2pError::Setup("invalid public operator list".into());
+    if !text.is_ascii() || text.len() > 8192 {
+        return Err(invalid());
+    }
+    let mut peers = Vec::new();
+    let mut networks = HashMap::new();
+    let mut identities = HashMap::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+    {
+        if line.len() > 384 {
+            return Err(invalid());
+        }
+        let addr: Multiaddr = line.parse().map_err(|_| invalid())?;
+        let id = direct(&addr, false).ok_or_else(invalid)?;
+        if !public_endpoint(&addr) || addr.to_string() != line {
+            return Err(invalid());
+        }
+        if id == local || peers.contains(&addr) {
+            continue;
+        }
+        let subnet = networks.entry(prefix(&addr)).or_insert(0);
+        let count = identities.entry(id).or_insert(0);
+        if peers.len() >= MAX_CANDIDATES || *subnet >= 4 || *count >= 2 {
+            return Err(invalid());
+        }
+        *subnet += 1;
+        *count += 1;
+        peers.push(addr);
+    }
+    Ok(peers)
+}
+
 #[derive(Clone)]
 pub struct NetworkControl {
     local: PeerId,
     file: PathBuf,
     manual: Arc<Mutex<Vec<Multiaddr>>>,
+    discovery: Arc<Mutex<Discovery>>,
 }
 impl NetworkControl {
+    /// A DNS-SD result is a short-lived dial hint. Never use a TXT-provided
+    /// address or promote one to storage before transport + Identify.
+    pub fn observe_lan_peer(&self, addr: Multiaddr) -> Result<()> {
+        let mut parts = addr.iter();
+        let private = match parts.next() {
+            Some(Protocol::Ip4(ip)) => ip.is_private() && !matches!(ip.octets()[3], 0 | 255),
+            Some(Protocol::Ip6(ip)) => ip.segments()[0] & 0xfe00 == 0xfc00,
+            _ => false,
+        };
+        if !private
+            || !matches!(parts.next(), Some(Protocol::Tcp(1024..)))
+            || !direct(&addr, false).is_some_and(|id| id != self.local)
+        {
+            return Err(P2pError::Setup("invalid local service".into()));
+        }
+        let mut discovery = self.discovery.lock().unwrap_or_else(|e| e.into_inner());
+        let lan = &mut discovery.lan;
+        let now = Instant::now();
+        lan.retain(|(until, a)| *until > now && a != &addr);
+        if lan.len() < MAX_CANDIDATES
+            && lan
+                .iter()
+                .filter(|(_, a)| a.iter().next() == addr.iter().next())
+                .count()
+                < 4
+        {
+            lan.push((now + Duration::from_secs(90), addr));
+        }
+        Ok(())
+    }
+
+    /// Explicit opt-in for the Spirit applications. Standalone SDK users
+    /// and isolated networks never join a release network implicitly.
+    pub fn use_release_directory(&self) -> Result<()> {
+        self.discovery
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release = roster(self.local, BUNDLED)?;
+        Ok(())
+    }
+
+    /// The caller controls where the supplemental list comes from. It can
+    /// only add candidates, never edit pins, release seeds or learned paths.
+    pub fn set_public_directory(&self, text: &str) -> Result<u32> {
+        let peers = roster(self.local, text)?;
+        let count = peers.len() as u32;
+        self.discovery
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .directory = Some((Instant::now() + Duration::from_secs(3600), peers));
+        Ok(count)
+    }
+
     pub fn bootstrap(&self) -> Vec<Multiaddr> {
         self.manual
             .lock()
@@ -199,6 +333,7 @@ impl Peers {
                 local,
                 file,
                 manual: Arc::new(Mutex::new(pins(local, entries)?)),
+                discovery: Default::default(),
             },
             startup: pins(local, startup)?,
             file: db.with_extension("peers"),
@@ -300,6 +435,24 @@ impl Peers {
             .filter(|(time, _)| now().saturating_sub(*time) < TTL)
             .map(|(_, a)| a.clone())
             .collect();
+        // Shuffle across sources. A full roster cannot evict pins or
+        // permanently starve previously authenticated addresses.
+        {
+            let mut hints = self
+                .control
+                .discovery
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            learned.extend(hints.release.iter().cloned());
+            hints.lan.retain(|(until, _)| *until > now);
+            learned.extend(hints.lan.iter().map(|(_, a)| a.clone()));
+            if let Some((until, directory)) = &hints.directory {
+                if *until > now {
+                    learned.extend(directory.iter().cloned());
+                }
+            }
+        }
         let mut rng = rand::thread_rng();
         addresses.shuffle(&mut rng);
         learned.shuffle(&mut rng);
@@ -344,6 +497,132 @@ impl Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_public_and_local_discovery_have_separate_trust_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("ledger.redb");
+        let local = PeerId::random();
+        let mut peers = Peers::open(local, &db, vec![]).unwrap();
+        let control = peers.control.clone();
+        assert!(roster(local, BUNDLED).is_ok());
+        let id = PeerId::random();
+        let lan = format!("/ip4/192.168.10.2/tcp/41417/p2p/{id}");
+        let public = format!("/ip6/2600::7/udp/41417/quic-v1/p2p/{id}");
+        assert_eq!(
+            control
+                .set_public_directory(&format!("# v1\n{public}\n{public}"))
+                .unwrap(),
+            1
+        );
+        for bad in [
+            "127.0.0.1",
+            "0.1.1.1",
+            "100.64.1.1",
+            "169.254.1.1",
+            "192.0.2.1",
+            "198.18.1.1",
+            "224.0.0.1",
+            "255.255.255.255",
+        ] {
+            let text = lan.replace("192.168.10.2", bad);
+            assert!(control.set_public_directory(&text).is_err());
+            assert!(control.observe_lan_peer(text.parse().unwrap()).is_err());
+        }
+        for bad in [
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:c0a8:101",
+            "2001:db8::1",
+            "2002::1",
+            "3fff::1",
+        ] {
+            assert!(control
+                .set_public_directory(&public.replace("2600::7", bad))
+                .is_err());
+        }
+        for bad in [
+            lan.clone(),
+            public.replace("41417", "22"),
+            public.replace("ip6/2600::7", "dns/operator.example"),
+            format!("{public}/p2p-circuit"),
+            "#".repeat(8193),
+        ] {
+            assert!(control.set_public_directory(&bad).is_err());
+        }
+        assert!(control.observe_lan_peer(public.parse().unwrap()).is_err());
+        assert_eq!(peers.due(&HashSet::new(), 0)[0].1.to_string(), public);
+        control.set_public_directory("").unwrap();
+        control.observe_lan_peer(lan.parse().unwrap()).unwrap();
+        assert_eq!(peers.due(&HashSet::new(), 0)[0].1.to_string(), lan);
+        assert!(control.bootstrap().is_empty());
+        assert!(!db.with_extension("peers").exists());
+        assert!(!db.with_extension("bootstrap").exists());
+        control.discovery.lock().unwrap().lan[0].0 = Instant::now();
+        assert!(peers.due(&HashSet::new(), 0).is_empty());
+        assert!(peers.retry.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fresh_client_skips_dead_operator_and_restarts_from_verified_route() {
+        use crate::{Command, P2pEvent, P2pNode};
+        use tokio::time::timeout;
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let start = |i: usize| {
+            P2pNode::spawn_network(
+                [10 + i as u8; 32],
+                dirs[i].path().join("ledger.redb"),
+                NetworkConfig {
+                    mdns: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        async fn endpoint(node: &mut P2pNode) -> Multiaddr {
+            loop {
+                if let Some(P2pEvent::ListeningOn(a)) = node.next_event().await {
+                    if a.to_string().starts_with("/ip4/127.0.0.1/tcp/") {
+                        return a.with_p2p(node.local_peer_id()).unwrap();
+                    }
+                }
+            }
+        }
+        async fn stop(mut node: P2pNode) {
+            node.command(Command::Shutdown).unwrap();
+            while node.next_event().await.is_some() {}
+        }
+        timeout(Duration::from_secs(30), async {
+            let mut first = start(0);
+            let mut other = start(1);
+            let dead = endpoint(&mut first).await;
+            let good = endpoint(&mut other).await;
+            stop(first).await;
+            for round in 0..2 {
+                let mut client = start(2);
+                assert!(client.network().bootstrap().is_empty());
+                if round == 0 {
+                    // Only this test injects loopback instead of public addresses.
+                    client.network().discovery.lock().unwrap().release =
+                        vec![dead.clone(), good.clone()];
+                }
+                loop {
+                    if let Some(P2pEvent::PeerIdentified { peer, .. }) = client.next_event().await {
+                        assert_eq!(peer, other.local_peer_id());
+                        break;
+                    }
+                }
+                stop(client).await;
+                let cache = fs::read_to_string(dirs[2].path().join("ledger.peers")).unwrap();
+                assert!(cache.contains(&good.to_string()));
+                assert!(!cache.contains(&dead.to_string()));
+            }
+            stop(other).await;
+        })
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn diversity_caps_and_pins_survive_cache_churn() {

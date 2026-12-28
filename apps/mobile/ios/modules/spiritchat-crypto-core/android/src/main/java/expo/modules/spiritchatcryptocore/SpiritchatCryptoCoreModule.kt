@@ -83,6 +83,11 @@ class SpiritchatCryptoCoreModule : Module() {
       require(session.peer == peer)
       session.node.setBootstrapPeers(addresses)
     }
+    Function("p2pSetPublicDirectory") { peer: String, text: String ->
+      val session = active
+      require(session.peer == peer && session.internet)
+      session.node.setPublicDirectory(text).toInt()
+    }
     Function("p2pInternetEnabled") { active.internet }
     Function("p2pConfigureInternet") { peer: String, enabled: Boolean, name: String ->
       val session = active
