@@ -1,0 +1,171 @@
+name: Spirit development checks
+on:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+
+permissions:
+  contents: read
+
+# Keep selection per push. A newer, unrelated change must not cancel a
+# pending check for a different platform.
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: python3 scripts/ci/changes.py
+
+  config:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install PyYAML==6.0.2
+      - run: python3 -m unittest discover -s scripts/ci -v
+
+  client:
+    needs: changes
+    if: >-
+      fromJSON(needs.changes.outputs.jobs).ios_js ||
+      fromJSON(needs.changes.outputs.jobs).android_js ||
+      fromJSON(needs.changes.outputs.jobs).js_tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/mobile/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --legacy-peer-deps
+      - run: node --test scripts/*.test.mjs
+      - run: node scripts/check-android.mjs
+      - run: npx tsc --noEmit
+      - name: Check only the affected Metro bundles without packaging a native app
+        if: fromJSON(needs.changes.outputs.jobs).ios_js || fromJSON(needs.changes.outputs.jobs).android_js
+        env:
+          IOS: ${{ fromJSON(needs.changes.outputs.jobs).ios_js }}
+          ANDROID: ${{ fromJSON(needs.changes.outputs.jobs).android_js }}
+          CI: '1'
+        run: |
+          platform=all
+          if [ "$ANDROID" = false ]; then platform=ios; fi
+          if [ "$IOS" = false ]; then platform=android; fi
+          npx expo export --platform "$platform" --output-dir "$RUNNER_TEMP/bundle" --max-workers 2
+
+  swift:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).swift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse the Swift sources and check the bridge surface
+        working-directory: apps/mobile/ios
+        run: |
+          swiftc -frontend -parse modules/*/ios/*.swift
+          node scripts/check-android.mjs
+
+  kotlin:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).kotlin
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: ./.github/actions/android-ffi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Compile the Expo library without assembling an APK or launching emulators
+        working-directory: apps/mobile/ios
+        run: |
+          node scripts/check-android.mjs
+          npm install --legacy-peer-deps
+          npx expo prebuild --platform android --no-install
+          cd android
+          bash gradlew :spiritchat-crypto-core:compileReleaseKotlin --no-daemon --max-workers=3 \
+            -Pkotlin.compiler.execution.strategy=in-process '-Dorg.gradle.jvmargs=-Xmx5g'
+
+  feed:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o json.jar
+          echo '3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796  json.jar' | sha256sum -c -
+          kotlinc -cp json.jar tests/mobile-updates/FeedTest.kt \
+            apps/mobile/ios/modules/spiritchat-crypto-core/android/src/main/java/expo/modules/spiritchatcryptocore/UpdateFeed.kt \
+            -include-runtime -d feed.jar
+          java -cp feed.jar:json.jar expo.modules.spiritchatcryptocore.FeedTestKt
+
+  interop:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).interop
+    uses: ./.github/workflows/spirit-interop.yml
+
+  frames:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).frames
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/chat-frames.yml
+
+  core:
+    needs: changes
+    if: >-
+      fromJSON(needs.changes.outputs.jobs).desktop ||
+      fromJSON(needs.changes.outputs.jobs).network ||
+      fromJSON(needs.changes.outputs.jobs).rust_tests ||
+      fromJSON(needs.changes.outputs.jobs).ios_core ||
+      fromJSON(needs.changes.outputs.jobs).node_android
+    uses: ./.github/workflows/spirit-node.yml
+    with:
+      checks: ${{ needs.changes.outputs.jobs }}
+
+  preview-ios:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).preview_ios
+    uses: ./.github/workflows/first-contact-preview.yml
+
+  preview-android:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.jobs).preview_android
+    uses: ./.github/workflows/android-preview.yml

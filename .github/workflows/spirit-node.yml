@@ -1,13 +1,10 @@
 name: Independent network preview
 on:
-  push:
-    branches: [codex/spirit-independent-network]
-    paths:
-      - 'packages/**'
-      - 'apps/spirit-node-android/**'
-      - 'tests/android/node_update_fixture.py'
-      - 'apps/mobile/ios/modules/spiritchat-crypto-core/**'
-      - '.github/workflows/spirit-node.yml'
+  workflow_call:
+    inputs:
+      checks:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -19,6 +16,7 @@ env:
 
 jobs:
   desktop:
+    if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').desktop
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +64,29 @@ jobs:
             packages/relay-node/target/release/spirit-node.exe
           if-no-files-found: error
 
+  rust-tests:
+    if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').rust_tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/crypto-core-ffi -> ../../target
+      - if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').crypto
+        run: cargo test --locked --manifest-path packages/crypto-core/Cargo.toml
+      - if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').mls
+        run: cargo test --locked --manifest-path packages/mls-core/Cargo.toml
+      - if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').ffi
+        run: cargo test --locked --manifest-path packages/crypto-core-ffi/Cargo.toml
+
   network:
+    if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').network
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -81,6 +101,7 @@ jobs:
       - run: cargo test --release --locked --manifest-path packages/ledger-core/Cargo.toml
 
   ios:
+    if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').ios_core
     runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
@@ -90,11 +111,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
-      - run: cargo check --locked --lib --manifest-path packages/crypto-core-ffi/Cargo.toml --target aarch64-apple-ios
+      - if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').rust_ios
+        run: cargo check --locked --lib --manifest-path packages/crypto-core-ffi/Cargo.toml --target aarch64-apple-ios
       - run: swiftc -frontend -parse apps/mobile/ios/modules/spiritchat-crypto-core/ios/*.swift
       - run: xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.4 -typecheck apps/mobile/ios/modules/spiritchat-crypto-core/ios/SpiritLan.swift
 
   android:
+    if: github.event_name == 'workflow_dispatch' || fromJSON(inputs.checks || '{}').node_android
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -107,20 +130,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/crypto-core-ffi
-      - name: Android bindings
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          if ! test -d "$ANDROID_NDK_HOME"; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
-          fi
-          command -v cargo-ndk || cargo install cargo-ndk --locked
-          bash apps/mobile/ios/scripts/build-android-native.sh
+      - uses: ./.github/actions/android-ffi
       - name: Check out 0.3 for upgrade test
         uses: actions/checkout@v4
         with:

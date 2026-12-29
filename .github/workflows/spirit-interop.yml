@@ -1,11 +1,6 @@
 name: Spirit mobile interoperability
 on:
-  push:
-    branches: [codex/spirit-independent-network]
-    paths:
-      - 'apps/mobile/ios/**'
-      - 'packages/**'
-      - '.github/workflows/spirit-interop.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:

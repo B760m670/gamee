@@ -1,12 +1,31 @@
 name: SpiritChat Android preview
 on:
+  workflow_call:
   push:
-    branches: [codex/spiritchat-android-dev, codex/spirit-independent-network]
+    branches: [codex/spiritchat-android-dev]
     paths:
       - 'apps/mobile/ios/**'
-      - 'packages/**'
-      - 'tests/android/**'
-      - '.github/workflows/android-preview.yml'
+      - '!apps/mobile/ios/scripts/**'
+      - '!apps/mobile/ios/**/*.md'
+      - '!apps/mobile/ios/.env.example'
+      - '!apps/mobile/ios/.gitignore'
+      - '!apps/mobile/ios/.eas-update-trigger'
+      - '!apps/mobile/ios/*.sh'
+      - 'apps/mobile/ios/scripts/build-android-native.sh'
+      - '!apps/mobile/ios/**/ios/**'
+      - '!apps/mobile/ios/modules/spirit-ui/**'
+      - '!apps/mobile/ios/**/*.ios.*'
+      - '!apps/mobile/ios/**/*.swift'
+      - '!apps/mobile/ios/**/*.podspec'
+      - 'packages/crypto-core/**'
+      - 'packages/crypto-core-ffi/**'
+      - 'packages/p2p-core/**'
+      - 'packages/ledger-core/**'
+      - 'packages/mls-core/**'
+      - '!packages/*/tests/**'
+      - '!packages/*/examples/**'
+      - '!packages/*/benches/**'
+      - '!packages/**/*.md'
 
 permissions:
   contents: read
@@ -37,39 +56,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/cache@v4
-        id: ffi
-        with:
-          path: apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
-          key: android-jni-v1-${{ env.NDK_VERSION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/**/src/**/*.rs', 'packages/**/Cargo.*', 'packages/crypto-core-ffi/*.rs', 'apps/mobile/ios/scripts/build-android-native.sh') }}
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.ffi.outputs.cache-hit != 'true'
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - name: Build Android Rust and Kotlin bindings
-        if: steps.ffi.outputs.cache-hit != 'true'
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          if ! test -d "$ANDROID_NDK_HOME"; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
-          fi
-          cargo install cargo-ndk --locked
-          bash scripts/build-android-native.sh
-      - name: Check Android native output
-        run: |
-          cd modules/spiritchat-crypto-core/android/generated
-          test -s java/uniffi/spiritchat_crypto_core_ffi/spiritchat_crypto_core_ffi.kt
-          for arch in arm64-v8a x86_64; do
-            readelf -lW jniLibs/$arch/libspiritchat_crypto_core_ffi.so | grep LOAD
-          done
+      - uses: ./.github/actions/android-ffi
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
       - name: Check JS and native interface
         run: |
           npm install --legacy-peer-deps
-          node scripts/contact-link.test.mjs
-          node scripts/chat-receive.test.mjs
+          node --test scripts/*.test.mjs
           node scripts/check-android.mjs
           npx tsc --noEmit
       - name: Prepare standalone Android client

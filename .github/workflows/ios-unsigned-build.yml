@@ -5,36 +5,34 @@ name: iOS Unsigned Build (SideStore)
 # Apple ID when sideloading, so no Apple Developer Program membership is
 # needed on the CI side.
 #
-# Every run also publishes the .ipa plus an AltSource-format source.json to
-# the "ios-dev" GitHub Release (stable URLs — see "Publish to iOS dev
-# channel" below). Add that source.json's raw URL to LiveContainer's own
-# Sources tab (Sources → + → paste URL) once, and LiveContainer will offer
-# each new build as an in-app update from then on — same idea as the
-# Android in-app updater, no manual re-download/re-import needed after the
-# one-time setup.
-#
-# Runs automatically on changes to the iOS app or the shared Rust crypto
-# core, or manually from the Actions tab.
-
+# Only the direct build from the LiveContainer channel can update ios-dev.
+# Re-run a failed publish job to reuse its verified IPA without running Xcode.
 on:
   push:
-    branches:
-      - claude/game-app-architecture-discussion-8gn7ep
-      - claude/decentralized-messenger-review-baagfa
-      - claude/messenger-project-review-i4p3vs
-      - codex/spiritchat-ios-dev
+    branches: [codex/spiritchat-ios-dev]
     paths:
       - 'apps/mobile/ios/**'
+      - '!apps/mobile/ios/scripts/**'
+      - '!apps/mobile/ios/**/*.md'
+      - '!apps/mobile/ios/.env.example'
+      - '!apps/mobile/ios/.gitignore'
+      - '!apps/mobile/ios/.eas-update-trigger'
+      - '!apps/mobile/ios/*.sh'
+      - 'apps/mobile/ios/scripts/patch-expo-modules-jsi.mjs'
+      - '!apps/mobile/ios/**/android/**'
+      - '!apps/mobile/ios/**/*.android.*'
+      - '!apps/mobile/ios/**/*.kt'
+      - '!apps/mobile/ios/**/*.java'
+      - '!apps/mobile/ios/assets/adaptive-icon.png'
       - 'packages/crypto-core/**'
       - 'packages/crypto-core-ffi/**'
       - 'packages/p2p-core/**'
       - 'packages/ledger-core/**'
-      # mls-core is linked into the same FFI crate the app loads, so a
-      # change there changes the shipped binary just as much as the others
-      # — it was missing from this list, which meant a groups-only change
-      # silently produced no build.
       - 'packages/mls-core/**'
-      - '.github/workflows/ios-unsigned-build.yml'
+      - '!packages/*/tests/**'
+      - '!packages/*/examples/**'
+      - '!packages/*/benches/**'
+      - '!packages/**/*.md'
   workflow_dispatch:
     inputs:
       distribution:
@@ -52,7 +50,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # The oldest iOS the app supports. 16.4 is the floor imposed by Expo SDK 57
@@ -66,6 +64,10 @@ env:
 jobs:
   build:
     runs-on: macos-26-intel
+    timeout-minutes: 120
+    outputs:
+      checksum: ${{ steps.package.outputs.checksum }}
+      artifact: ${{ steps.package.outputs.artifact }}
     env:
       # Read by SpiritchatCryptoCore.podspec at `pod install` time to decide
       # whether to define the SPIRITCHAT_APP_STORE Swift condition. Defaults to
@@ -102,120 +104,28 @@ jobs:
 
       - name: Check the iOS app before publishing to LiveContainer
         run: |
-          node scripts/contact-link.test.mjs
-          node scripts/chat-receive.test.mjs
-          node scripts/home-rows.test.mjs
+          node --test scripts/*.test.mjs
           npx tsc --noEmit
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/ios-ffi
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          deployment: ${{ env.IOS_DEPLOYMENT_TARGET }}
 
-      - name: Cache Rust build (crypto-core-ffi)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            packages/crypto-core-ffi/target
-          # The deployment target is part of the key: it changes the code the
-          # compiler emits, but no .rs file changes with it, so without this a
-          # stale cache would silently keep slices built for the old minimum.
-          key: rust-crypto-core-ffi-ios-${{ runner.os }}-${{ runner.arch }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
-          restore-keys: |
-            rust-crypto-core-ffi-ios-${{ runner.os }}-${{ runner.arch }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-
-
-      - name: Cross-compile crypto core for iOS (device + Apple Silicon simulator)
-        working-directory: packages/crypto-core-ffi
-        # Pinned to the same minimum the Xcode project uses (see
-        # expo-build-properties in app.json) so the Rust static library's
-        # LC_BUILD_VERSION matches the app's — otherwise the linker warns
-        # about an object file built for a different iOS version, and the
-        # effective floor becomes whichever slice is highest.
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_DEPLOYMENT_TARGET }}
-        run: |
-          cargo build --release --lib --target aarch64-apple-ios
-          cargo build --release --lib --target aarch64-apple-ios-sim
-
-      - name: Generate Swift bindings from the crypto core
-        working-directory: packages/crypto-core-ffi
-        run: |
-          cargo build --bin uniffi-bindgen
-          ./target/debug/uniffi-bindgen generate \
-            --library target/aarch64-apple-ios-sim/release/libspiritchat_crypto_core_ffi.dylib \
-            --language swift \
-            --out-dir bindgen-out \
-            --no-format
-
-          MODULE_DIR=../../apps/mobile/ios/modules/spiritchat-crypto-core/ios
-          cp bindgen-out/spiritchat_crypto_core_ffi.swift "$MODULE_DIR/"
-
-          mkdir -p headers
-          cp bindgen-out/spiritchat_crypto_core_ffiFFI.h headers/
-          cp bindgen-out/spiritchat_crypto_core_ffiFFI.modulemap headers/module.modulemap
-
-          rm -rf "$MODULE_DIR/SpiritchatCryptoCoreFFI.xcframework"
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/libspiritchat_crypto_core_ffi.a -headers headers \
-            -library target/aarch64-apple-ios-sim/release/libspiritchat_crypto_core_ffi.a -headers headers \
-            -output "$MODULE_DIR/SpiritchatCryptoCoreFFI.xcframework"
-
-      # `expo prebuild` + `pod install` regenerate the whole native project
-      # from scratch every run (ios/ isn't committed) — even when nothing
-      # that actually affects it changed. That defeats DerivedData caching
-      # on its own: Xcode ties build-product validity to the specific
-      # project file it saw last time, so a byte-different-but-equivalent
-      # regenerated project still forces a full rebuild regardless of what's
-      # sitting in DerivedData (confirmed: the DerivedData cache below only
-      # shaved the Archive step by ~6% by itself). Caching the *entire*
-      # generated ios/ directory and skipping regeneration outright when its
-      # only real inputs — package.json, app.json, our own native module's
-      # podspec/config, and the Rust FFI source that gets compiled into it —
-      # haven't changed is what actually lets Xcode see the same project
-      # twice and trust its cache. A change to any of those still forces a
-      # full, correct regeneration; nothing here can serve stale native code.
-      - name: Cache generated native iOS project
-        id: native-project-cache
-        uses: actions/cache@v4
-        with:
-          path: apps/mobile/ios/ios
-          # The distribution channel belongs in the key: it changes the Swift
-          # compilation conditions baked into the generated Pods project while
-          # leaving every hashed file byte-identical, so without it an
-          # app-store run could restore — and ship — a project configured for
-          # the mining-enabled channel.
-          key: native-ios-project-${{ runner.os }}-${{ runner.arch }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'apps/mobile/ios/package.json', 'apps/mobile/ios/app.json', 'apps/mobile/ios/modules/**/*.podspec', 'apps/mobile/ios/modules/**/expo-module.config.json', 'apps/mobile/ios/modules/**/*.swift', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
-
+      # Regenerate the project from current sources. Never restore an old
+      # Podfile, app bundle or distribution policy on top of a new build.
       - name: Prebuild native iOS project
-        if: steps.native-project-cache.outputs.cache-hit != 'true'
         run: npx expo prebuild --platform ios --no-install
 
-      # Fallback caching for when the native project cache above *does*
-      # miss (a real native-relevant change) — still saves time re-resolving
-      # and re-downloading pods even though the project itself must be
-      # regenerated.
       - name: Cache CocoaPods downloads
-        if: steps.native-project-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/Library/Caches/CocoaPods
-            apps/mobile/ios/ios/Pods
-          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/package.json', 'apps/mobile/ios/modules/**/*.podspec') }}
-          restore-keys: |
-            cocoapods-${{ runner.os }}-${{ runner.arch }}-
+          path: ~/Library/Caches/CocoaPods
+          key: pod-downloads-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ hashFiles('apps/mobile/ios/package.json', 'apps/mobile/ios/modules/**/*.podspec') }}
 
       - name: Install CocoaPods dependencies
-        if: steps.native-project-cache.outputs.cache-hit != 'true'
         working-directory: apps/mobile/ios/ios
         run: pod install --repo-update
 
-      # Deliberately not conditional on the pod-install step above: the case
-      # worth catching is precisely the one where install was skipped and the
-      # generated project came from a cache, since that is the only way a run
-      # could end up archiving a project configured for the other channel.
       # Reads the same file Xcode will read, so this asserts what actually
       # reaches the compiler rather than what we intended to set.
       - name: Verify the distribution policy reached the project
@@ -239,19 +149,13 @@ jobs:
           fi
           echo "Distribution policy verified: SPIRITCHAT_APP_STORE present=$PRESENT"
 
-      # Now that the project itself is stable across runs whenever possible
-      # (see above), this can actually do what it was meant to: let Xcode's
-      # own incremental build system skip recompiling any pod whose inputs
-      # haven't changed, same as a local rebuild would, instead of starting
-      # from nothing every time. Keyed on Podfile.lock so a real dependency
-      # version bump still forces a full, correct rebuild.
-      - name: Cache Xcode DerivedData
+      - name: Cache intermediate Xcode products
         uses: actions/cache@v4
         with:
-          path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('apps/mobile/ios/ios/Podfile.lock') }}
-          restore-keys: |
-            deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+            ~/Library/Developer/Xcode/DerivedData/SpiritChat-*/Build/Intermediates.noindex
+          key: xcode-intermediate-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('apps/mobile/ios/ios/Podfile.lock') }}
 
       - name: Detect Xcode scheme
         working-directory: apps/mobile/ios/ios
@@ -280,7 +184,6 @@ jobs:
         working-directory: apps/mobile/ios/ios
         run: |
           test -d "Pods/Target Support Files/SpiritUI"
-          # The project can be restored from cache. Stamp the current run after restore.
           PLIST=SpiritChat/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$PLIST"
           /usr/libexec/PlistBuddy -c "Delete :SpiritChannelVersion" "$PLIST" 2>/dev/null || true
@@ -299,6 +202,7 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER=""
 
       - name: Package unsigned .ipa
+        id: package
         working-directory: apps/mobile/ios/ios
         run: |
           echo "Archive contents:"
@@ -329,18 +233,39 @@ jobs:
             exit 1
           fi
 
+          echo "checksum=$(shasum -a 256 ../dist/App-unsigned.ipa | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "artifact=spiritchat-app-unsigned-ipa-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: spiritchat-app-unsigned-ipa
+          name: ${{ steps.package.outputs.artifact }}
           path: apps/mobile/ios/dist/App-unsigned.ipa
           retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
 
-      - name: Write LiveContainer/SideStore source manifest
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/codex/spiritchat-ios-dev' && inputs.distribution != 'app-store'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: Verify the archived IPA and write the LiveContainer manifest
+        env:
+          CHECKSUM: ${{ needs.build.outputs.checksum }}
         run: |
-          VERSION="1.0.0-dev.${{ github.run_number }}"
+          set -euo pipefail
+          echo "$CHECKSUM  dist/App-unsigned.ipa" | sha256sum --check -
+          VERSION="1.0.0-dev.$GITHUB_RUN_NUMBER"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          SIZE="$(stat -f%z dist/App-unsigned.ipa)"
-          BUNDLE_ID="$(node -e "console.log(require('./app.json').expo.ios.bundleIdentifier)")"
+          SIZE="$(stat -c%s dist/App-unsigned.ipa)"
+          BUNDLE_ID="com.mysocialapp.mobile"
           DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/ios-dev/App-unsigned.ipa"
           # AltSource parsers disagree on where the download lives: older
           # ones (and AltStore itself) read the flat version/downloadURL/size
@@ -387,6 +312,7 @@ jobs:
           name: iOS dev channel
           prerelease: true
           make_latest: false
+          fail_on_unmatched_files: true
           files: |
-            apps/mobile/ios/dist/App-unsigned.ipa
-            apps/mobile/ios/dist/source.json
+            dist/App-unsigned.ipa
+            dist/source.json

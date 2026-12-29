@@ -8,7 +8,10 @@ on:
       - 'packages/relay-node/**'
       - 'packages/crypto-core/**'
       - 'packages/ledger-core/**'
-      - '.github/workflows/spirit-field-test.yml'
+      - '!packages/*/tests/**'
+      - '!packages/*/examples/**'
+      - '!packages/*/benches/**'
+      - '!packages/**/*.md'
   workflow_dispatch:
 
 permissions:

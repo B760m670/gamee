@@ -1,9 +1,7 @@
 name: Compare SpiritChat message frames
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/spirit-independent-network]
-    paths: ['.github/workflows/chat-frames.yml']
+  workflow_call:
 
 permissions:
   contents: read
@@ -29,12 +27,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
-            -f event=push -f status=success -f branch="$GITHUB_REF_NAME" -F per_page=100 |
-            jq -r --arg repo "$GITHUB_REPOSITORY" '
-              [.workflow_runs[] | select(.path == ".github/workflows/android-preview.yml"
-                and .head_repository.full_name == $repo)] | sort_by(.run_number) | reverse |
-                .[0:2][] | [.id, .head_sha] | @tsv' > previews.tsv
+          # A reusable preview now belongs to its caller. Look for an actual APK
+          # before choosing a run, and still accept older standalone previews.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name=SpiritChat-Android -F per_page=100 |
+            jq -r --arg ref "$GITHUB_REF_NAME" '.artifacts[] |
+              select(.expired == false and .workflow_run.head_branch == $ref) |
+              .workflow_run.id' > candidates
+          : > previews.tsv
+          while read -r run; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -r --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" '
+                select(.event == "push" and .conclusion == "success" and .head_branch == $ref
+                  and .head_repository.full_name == $repo and
+                  (.path == ".github/workflows/android-preview.yml" or
+                   .path == ".github/workflows/mobile-checks.yml")) |
+                [.id, .head_sha] | @tsv' >> previews.tsv
+            if test "$(wc -l < previews.tsv)" -eq 2; then break; fi
+          done < candidates
           test "$(wc -l < previews.tsv)" -eq 2
           for build in current previous; do
             read -r run sha
