@@ -1,5 +1,5 @@
 import { memo, useCallback, useLayoutEffect, useRef } from 'react'
-import { StyleSheet, Text, View, VirtualizedList, type ListRenderItemInfo } from 'react-native'
+import { Platform, StyleSheet, Text, View, VirtualizedList, type ListRenderItemInfo } from 'react-native'
 import { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import type { ChatMessage } from '../store/chat'
 import { appendedTo, messageCount, newestFirst, type Tail } from '../utils/timeline'
@@ -14,7 +14,8 @@ interface Props {
 const keyFor = (message: ChatMessage) => message.localId
 const arrival = { duration: 160, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System }
 
-export const MessageList = memo(function MessageList({ messages, ready, onLongPress }: Props) {
+function AnimatedTimeline(props: Props) {
+  const { messages, ready } = props
   // One animation per mounted timeline, independent of the number of cells.
   // Never start one from a row mount (virtualization remounts old rows).
   const previous = useRef<Tail>({ count: 0, ready: false })
@@ -35,6 +36,12 @@ export const MessageList = memo(function MessageList({ messages, ready, onLongPr
     previous.current = { count: messages.length, lastId, ready }
   }, [messages, ready, progress, reducedMotion])
 
+  return <Timeline {...props} latestStyle={latestStyle} />
+}
+
+function Timeline({ messages, ready, onLongPress, latestStyle }: Props & {
+  latestStyle?: ReturnType<typeof useAnimatedStyle>
+}) {
   const renderItem = useCallback(({ item, index }: ListRenderItemInfo<ChatMessage>) => (
     <MessageBubble msg={item} onLongPress={onLongPress} arrivalStyle={index === 0 ? latestStyle : undefined} />
   ), [onLongPress, latestStyle])
@@ -57,7 +64,11 @@ export const MessageList = memo(function MessageList({ messages, ready, onLongPr
       ) : null}
     />
   )
-})
+}
+
+// Our Android paired runs showed higher frame times with the extra animation
+// during input. Keep list virtualization without registering a worklet there.
+export const MessageList = memo<Props>(Platform.OS === 'ios' ? AnimatedTimeline : Timeline)
 
 const s = StyleSheet.create({
   content: { paddingVertical: 10 },

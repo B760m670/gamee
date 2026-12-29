@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, TextInput, Pressable, Text, StyleSheet } from 'react-native'
+import { Platform, View, TextInput, Pressable, Text, StyleSheet } from 'react-native'
 import Animated, { ReduceMotion, ZoomIn } from 'react-native-reanimated'
 import { Ionicons } from '@expo/vector-icons'
 import {
@@ -17,7 +17,10 @@ interface Props {
 
 /** Recordings shorter than this are treated as an accidental tap. */
 const MIN_VOICE_MS = 500
-const showArrow = ZoomIn.duration(140).reduceMotion(ReduceMotion.System)
+const arrow = <Ionicons name="arrow-up" size={22} color="#fff" />
+const sendIcon = Platform.OS === 'ios'
+  ? <Animated.View entering={ZoomIn.duration(140).reduceMotion(ReduceMotion.System)} pointerEvents="none">{arrow}</Animated.View>
+  : arrow
 
 export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
   const [text, setText] = useState('')
@@ -89,9 +92,7 @@ export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
       </View>
       {canSend ? (
         <Pressable onPress={handleSend} style={s.send} accessibilityRole="button" accessibilityLabel="Отправить сообщение">
-          <Animated.View entering={showArrow} pointerEvents="none">
-            <Ionicons name="arrow-up" size={22} color="#fff" />
-          </Animated.View>
+          {sendIcon}
         </Pressable>
       ) : (
         <Pressable

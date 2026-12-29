@@ -1,7 +1,7 @@
 import { type ComponentProps, memo, useMemo, useState } from 'react'
 import { Ionicons } from '@expo/vector-icons'
 import Animated from 'react-native-reanimated'
-import { Alert, Pressable, View, Text, StyleSheet } from 'react-native'
+import { Alert, Platform, Pressable, View, Text, StyleSheet } from 'react-native'
 import type { ChatMessage } from '../store/chat'
 import { chatMediaPath } from '../modules/spiritchat-crypto-core'
 import { MediaViewer, SaveAttachment } from './MediaViewer'
@@ -54,8 +54,9 @@ function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
   }, [msg.media])
   const isVoice = media && media.mime.startsWith('audio/') && !!media.localPath
   const isThumb = media && (media.mime.startsWith('image/') || media.mime.startsWith('video/')) && !!media.localPath
-  return (
-    <Animated.View style={[s.wrap, msg.outgoing ? s.wrapMine : s.wrapOther, arrivalStyle ?? s.still]}>
+  const wrap = [s.wrap, msg.outgoing ? s.wrapMine : s.wrapOther]
+  const contents = (
+    <>
       <Pressable
         style={[
           s.bubble, msg.outgoing ? s.bubbleMine : s.bubbleOther,
@@ -91,8 +92,13 @@ function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
         </Pressable>
       </Pressable>
       {viewing && media && <MediaViewer media={media} onClose={() => setViewing(false)} />}
-    </Animated.View>
+    </>
   )
+  // Keep the wrapper type stable when another message arrives, including
+  // while a voice note is playing or a media viewer is open.
+  return Platform.OS === 'ios'
+    ? <Animated.View style={[wrap, arrivalStyle ?? s.still]}>{contents}</Animated.View>
+    : <View style={wrap}>{contents}</View>
 }
 
 export const MessageBubble = memo(MessageBubbleBase)
