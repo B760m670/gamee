@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { View, TextInput, Pressable, Text, StyleSheet } from 'react-native'
+import Animated, { ReduceMotion, ZoomIn } from 'react-native-reanimated'
 import { Ionicons } from '@expo/vector-icons'
 import {
   voiceRecordingStart, voiceRecordingStop, voiceRecordingCancel,
@@ -16,6 +17,7 @@ interface Props {
 
 /** Recordings shorter than this are treated as an accidental tap. */
 const MIN_VOICE_MS = 500
+const showArrow = ZoomIn.duration(140).reduceMotion(ReduceMotion.System)
 
 export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
   const [text, setText] = useState('')
@@ -87,7 +89,9 @@ export function ChatInputBar({ onSend, onSendVoice, onAttach }: Props) {
       </View>
       {canSend ? (
         <Pressable onPress={handleSend} style={s.send} accessibilityRole="button" accessibilityLabel="Отправить сообщение">
-          <Ionicons name="arrow-up" size={22} color="#fff" />
+          <Animated.View entering={showArrow} pointerEvents="none">
+            <Ionicons name="arrow-up" size={22} color="#fff" />
+          </Animated.View>
         </Pressable>
       ) : (
         <Pressable

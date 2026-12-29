@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
   ActivityIndicator, Keyboard, Alert, StyleSheet,
@@ -112,12 +112,12 @@ export default function ChatsScreen() {
     catch { Alert.alert('Не удалось начать поиск', 'Проверьте подключение в разделе «Сеть».') }
   }
 
-  function openChat(peerId: string) {
+  const openChat = useCallback((peerId: string) => {
     Keyboard.dismiss()
     router.push({ pathname: '/chat/[userId]', params: { userId: peerId } })
-  }
+  }, [router])
 
-  function confirmDeleteChat(item: { peerId: string; peerUsername: string | null; peerFingerprint: string }) {
+  const confirmDeleteChat = useCallback((item: { peerId: string; peerUsername: string | null; peerFingerprint: string }) => {
     const name = item.peerUsername ? `@${item.peerUsername}` : item.peerFingerprint
     Alert.alert(
       'Удалить чат?',
@@ -127,7 +127,7 @@ export default function ChatsScreen() {
         { text: 'Удалить', style: 'destructive', onPress: () => useChatStore.getState().deleteChat(item.peerId) },
       ],
     )
-  }
+  }, [])
 
   function openGroup(groupId: string) {
     Keyboard.dismiss()

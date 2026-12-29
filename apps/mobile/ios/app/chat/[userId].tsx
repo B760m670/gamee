@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  View, Text, FlatList, Pressable, Alert,
+  View, Text, Pressable, Alert,
   KeyboardAvoidingView, Platform, StyleSheet,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -10,13 +10,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { allowsDirectDelivery } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork } from '../../store/network'
 import { PeerAvatar } from '../../components/PeerAvatar'
-import { MessageBubble } from '../../components/MessageBubble'
+import { MessageList } from '../../components/MessageList'
 import { ChatInputBar } from '../../components/ChatInputBar'
 import { useMediaAttach } from '../../hooks/useMediaAttach'
 import { useContactsStore } from '../../store/contacts'
 import { useChatStore, type ChatMessage, type PeerInfo } from '../../store/chat'
 
 const BTN_H = 44
+const EMPTY_MESSAGES: ChatMessage[] = []
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets()
@@ -42,7 +43,7 @@ export default function ChatScreen() {
   const sendVoice = useChatStore(s => s.sendVoice)
   const sendMedia = useChatStore(s => s.sendMedia)
   const deleteMessage = useChatStore(s => s.deleteMessage)
-  const messages = useChatStore(s => s.messages[peerId] ?? [])
+  const messages = useChatStore(s => s.messages[peerId] ?? EMPTY_MESSAGES)
 
   const [ready, setReady] = useState(false)
   const [directAllowed, setDirectAllowed] = useState(false)
@@ -80,12 +81,12 @@ export default function ChatScreen() {
     sendMedia(peerId, m.fileUri, m.mime, m.filename, m.durationMs),
   )
 
-  function confirmDeleteMessage(msg: ChatMessage) {
+  const confirmDeleteMessage = useCallback((msg: ChatMessage) => {
     Alert.alert('Удалить сообщение?', 'Оно удалится только на этом устройстве.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Удалить', style: 'destructive', onPress: () => deleteMessage(peerId, msg.localId) },
     ])
-  }
+  }, [deleteMessage, peerId])
 
   return (
     <KeyboardAvoidingView
@@ -110,24 +111,7 @@ export default function ChatScreen() {
         </View>
       </View>
 
-      <FlatList
-        data={[...messages].reverse()}
-        inverted
-        keyExtractor={m => m.localId}
-        renderItem={({ item }: { item: ChatMessage }) => (
-          <MessageBubble msg={item} onLongPress={confirmDeleteMessage} />
-        )}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingVertical: 10 }}
-        ListEmptyComponent={
-          ready ? (
-            <View style={s.emptyChat}>
-              <Text style={s.emptyText}>Нет сообщений. Напишите первым!</Text>
-            </View>
-          ) : null
-        }
-      />
+      <MessageList key={peerId} messages={messages} ready={ready} onLongPress={confirmDeleteMessage} />
 
       {ready && (!request || contact) && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
@@ -177,6 +161,4 @@ const s = StyleSheet.create({
 
   notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 6, backgroundColor: '#141d2b', borderRadius: 14 },
   noticeText: { flex: 1, color: '#bad7ff', fontSize: 14, lineHeight: 19 },
-  emptyChat: { transform: [{ scaleY: -1 }], alignItems: 'center', paddingTop: 60 },
-  emptyText: { color: '#52525b', fontSize: 15 },
 })

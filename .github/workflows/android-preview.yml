@@ -193,7 +193,8 @@ jobs:
           api-level: 35
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
+          # Exercise ordinary motion on the messaging path and reduced motion on startup.
+          disable-animations: ${{ matrix.scenario == 'smoke' }}
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: python3 tests/android/${{ matrix.scenario }}.py
       - uses: actions/upload-artifact@v4

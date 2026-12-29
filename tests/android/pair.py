@@ -176,7 +176,13 @@ try:
     view('ReplyFromFirst', True)
     view('HelloFromSecond')
     view('ReplyFromFirst')
+    # Collect aggregate frame stats only. The CI emulator uses software rendering,
+    # so these are diagnostic samples, not hardware performance thresholds.
+    adb('shell', 'dumpsys', 'gfxinfo', APP, 'reset')
     send('AfterAcceptance')
+    for line in adb('shell', 'dumpsys', 'gfxinfo', APP).decode().splitlines():
+        if re.fullmatch(r'(Total frames rendered|Janky frames|\d+th percentile): [0-9 .()%ms]+', line.strip()):
+            print('Compose and send |', line.strip(), flush=True)
     # This emulator contains only two disposable test accounts and test messages.
     (ROOT / 'android-dialog.png').write_bytes(adb('exec-out', 'screencap', '-p'))
     view('AfterAcceptance', True)

@@ -1,5 +1,6 @@
-import { memo, useMemo, useState } from 'react'
+import { type ComponentProps, memo, useMemo, useState } from 'react'
 import { Ionicons } from '@expo/vector-icons'
+import Animated from 'react-native-reanimated'
 import { Alert, Pressable, View, Text, StyleSheet } from 'react-native'
 import type { ChatMessage } from '../store/chat'
 import { chatMediaPath } from '../modules/spiritchat-crypto-core'
@@ -9,6 +10,7 @@ import { MediaThumb } from './MediaThumb'
 
 interface Props {
   msg: ChatMessage
+  arrivalStyle?: ComponentProps<typeof Animated.View>['style']
   /** Long-press on the bubble — e.g. the chat screen's delete menu. */
   onLongPress?: (msg: ChatMessage) => void
 }
@@ -29,7 +31,7 @@ const delivery = {
   sent: { icon: 'checkmark', label: 'Отправлено', detail: 'Подтверждения получения нет.' },
 } as const
 
-function MessageBubbleBase({ msg, onLongPress }: Props) {
+function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
   const status = msg.outgoing ? delivery[msg.status] : null
   const time = formatTime(msg.at)
 
@@ -53,7 +55,7 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
   const isVoice = media && media.mime.startsWith('audio/') && !!media.localPath
   const isThumb = media && (media.mime.startsWith('image/') || media.mime.startsWith('video/')) && !!media.localPath
   return (
-    <View style={[s.wrap, msg.outgoing ? s.wrapMine : s.wrapOther]}>
+    <Animated.View style={[s.wrap, msg.outgoing ? s.wrapMine : s.wrapOther, arrivalStyle ?? s.still]}>
       <Pressable
         style={[
           s.bubble, msg.outgoing ? s.bubbleMine : s.bubbleOther,
@@ -89,7 +91,7 @@ function MessageBubbleBase({ msg, onLongPress }: Props) {
         </Pressable>
       </Pressable>
       {viewing && media && <MediaViewer media={media} onClose={() => setViewing(false)} />}
-    </View>
+    </Animated.View>
   )
 }
 
@@ -97,6 +99,7 @@ export const MessageBubble = memo(MessageBubbleBase)
 
 const s = StyleSheet.create({
   wrap:      { paddingHorizontal: 10, marginVertical: 2, maxWidth: '100%' },
+  still: { opacity: 1, transform: [{ translateY: 0 }] },
   wrapMine:  { alignItems: 'flex-end' },
   wrapOther: { alignItems: 'flex-start' },
   bubble: {

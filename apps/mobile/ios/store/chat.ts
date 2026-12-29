@@ -193,14 +193,24 @@ async function appendIncomingForInactive(
   await AsyncStorage.setItem(conversationsKey(fingerprint), JSON.stringify(next))
 }
 
+// Local IDs are unique per send. Most acknowledgements refer to the tail.
+// Don't wake subscribers or serialize history again on a duplicate or late ack.
 function applySendEvent(
-  message: ChatMessage,
+  list: ChatMessage[],
   event: Extract<ChatEvent, { type: 'messageSent' } | { type: 'messageFailed' }>,
-): ChatMessage {
-  if (message.localId !== event.localId) return message
-  if (event.type === 'messageFailed') return { ...message, status: 'queued', queueReason: event.reason }
-  const status = event.transport === 'mix' ? 'relayAccepted' : event.transport === 'direct' ? 'peerAccepted' : 'sent'
-  return { ...message, status, queueReason: undefined }
+): ChatMessage[] {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const message = list[i]
+    if (!message.outgoing || message.localId !== event.localId) continue
+    const status = event.type === 'messageFailed' ? 'queued'
+      : event.transport === 'mix' ? 'relayAccepted' : event.transport === 'direct' ? 'peerAccepted' : 'sent'
+    const queueReason = event.type === 'messageFailed' ? event.reason : undefined
+    if (message.status === status && message.queueReason === queueReason) return list
+    const next = list.slice()
+    next[i] = { ...message, status, queueReason }
+    return next
+  }
+  return list
 }
 
 async function updateStatusForInactive(
@@ -211,7 +221,8 @@ async function updateStatusForInactive(
   const raw = await AsyncStorage.getItem(key)
   if (!raw) return
   const list: ChatMessage[] = JSON.parse(raw)
-  const next = list.map(message => applySendEvent(message, event))
+  const next = applySendEvent(list, event)
+  if (next === list) return
   await AsyncStorage.setItem(key, JSON.stringify(next))
 }
 
@@ -523,7 +534,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // maps to the same UI state as "still sending," not an error.
     const list = get().messages[event.peerId]
     if (!list) return
-    const next = list.map(message => applySendEvent(message, event))
+    const next = applySendEvent(list, event)
+    if (next === list) return
     set(state => ({ messages: { ...state.messages, [event.peerId]: next } }))
     persistMessages(myFingerprint, event.peerId, next).catch(() => {})
   },

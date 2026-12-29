@@ -1,8 +1,11 @@
 import { UpdatesRow } from '../../components/AndroidUpdates'
 import { useState } from 'react'
 import {
-  View, Text, Pressable, ScrollView, StyleSheet,
+  View, Text, Pressable, StyleSheet,
 } from 'react-native'
+import Animated, {
+  Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
+} from 'react-native-reanimated'
 import { GlassView } from '../../components/GlassView'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -29,11 +32,22 @@ export default function SettingsScreen() {
 
   const [qrVisible, setQrVisible] = useState(false)
 
+  const offset = useSharedValue(0)
+  const reducedMotion = useReducedMotion()
+  const onScroll = useAnimatedScrollHandler(event => { offset.value = event.contentOffset.y })
+  const photoMotion = useAnimatedStyle(() => ({
+    transform: [{ scale: reducedMotion ? 1 : interpolate(
+      offset.value, [-90, 0, 100], [1.12, 1, 0.88], Extrapolation.CLAMP,
+    ) }],
+  }))
+
   const photoLabel = avatarLocalPath ? 'Изменить фото' : 'Выбрать фотографию'
 
   return (
     <View style={s.root}>
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={reducedMotion ? undefined : onScroll}
+        scrollEventThrottle={16}
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{ paddingTop: insets.top + 10, paddingHorizontal: 16, paddingBottom: insets.bottom + 96 }}
         showsVerticalScrollIndicator={false}
@@ -54,7 +68,9 @@ export default function SettingsScreen() {
           </View>
           <Pressable onPress={pickAndUpload} disabled={uploading} accessibilityRole="button" accessibilityLabel={photoLabel}
             style={({ pressed }) => ({ opacity: uploading || pressed ? 0.65 : 1 })}>
-            <Avatar uri={avatarLocalPath} size={AVATAR_SIZE} username={displayName || username || '?'} />
+            <Animated.View style={photoMotion}>
+              <Avatar uri={avatarLocalPath} size={AVATAR_SIZE} username={displayName || username || '?'} />
+            </Animated.View>
           </Pressable>
           <Text numberOfLines={2} style={s.name}>{displayName || 'Без имени'}</Text>
           <Text selectable style={s.subInfo}>{fingerprint}</Text>
@@ -78,7 +94,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/settings/network')} />
           <UpdatesRow />
         </SettingsGroup>
-      </ScrollView>
+      </Animated.ScrollView>
 
       <QrCodeModal
         visible={qrVisible}
