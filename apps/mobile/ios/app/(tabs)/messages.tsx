@@ -1,4 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { NativeHome, hasNativeHome } from '../../components/NativeHome'
+import { inboxRows } from '../../utils/homeRows'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
   ActivityIndicator, Keyboard, Alert, StyleSheet,
@@ -52,6 +54,12 @@ export default function ChatsScreen() {
   const multipleAccounts = useProfileStore(s => s.accounts.length > 1)
 
   const [query, setQuery] = useState('')
+  const [resetToken, resetSearch] = useState(0)
+  function clearSearch() {
+    setQuery('')
+    resetSearch(value => value + 1)
+  }
+  useEffect(() => { clearSearch() }, [myFingerprint])
   const [qrVisible, setQrVisible] = useState(false)
   const active = query.length > 0
   const isContactLink = query.trim().startsWith('spiritchat://')
@@ -60,7 +68,7 @@ export default function ChatsScreen() {
     if (!key) return
     const via = linkRoute(query)
     Keyboard.dismiss()
-    setQuery('')
+    clearSearch()
     router.push({ pathname: '/contact/v1/[key]', params: { key, ...(via ? { via } : {}) } })
   }
 
@@ -86,6 +94,12 @@ export default function ChatsScreen() {
     [allConversations, contacts],
   )
   const groupItems = useMemo(() => Object.values(groups), [groups])
+  const chatsReady = useChatStore(s => s.myFingerprint === myFingerprint)
+  const contactsReady = useContactsStore(s => s.myFingerprint === myFingerprint)
+  const groupsReady = useGroupStore(s => s.myFingerprint === myFingerprint)
+  const inbox = useMemo(() => hasNativeHome && chatsReady && contactsReady && groupsReady
+    ? inboxRows(items, groupItems, requests.length) : [],
+  [items, groupItems, requests.length, chatsReady, contactsReady, groupsReady])
   const term = normalizeUsernameQuery(query)
 
   const discoverable = useAccountNetwork(s => s.internetEnabled)
@@ -124,10 +138,15 @@ export default function ChatsScreen() {
       `Переписка с ${name} удалится только на этом устройстве. У собеседника она останется.`,
       [
         { text: 'Отмена', style: 'cancel' },
-        { text: 'Удалить', style: 'destructive', onPress: () => useChatStore.getState().deleteChat(item.peerId) },
+        { text: 'Удалить', style: 'destructive', onPress: () => {
+          const chat = useChatStore.getState()
+          if (chat.myFingerprint === myFingerprint && useProfileStore.getState().fingerprint === myFingerprint) {
+            void chat.deleteChat(item.peerId)
+          }
+        } },
       ],
     )
-  }, [])
+  }, [myFingerprint])
 
   function openGroup(groupId: string) {
     Keyboard.dismiss()
@@ -141,7 +160,7 @@ export default function ChatsScreen() {
 
   function openFoundUser(user: FoundUser) {
     Keyboard.dismiss()
-    setQuery('')
+    clearSearch()
     router.push({
       pathname: '/chat/[userId]',
       params: {
@@ -155,6 +174,27 @@ export default function ChatsScreen() {
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
+      {hasNativeHome ? (
+        <NativeHome page="messages" rows={inbox} searching={active} resetToken={resetToken}
+          onAction={(action, id) => {
+            switch (action) {
+              case 'query': setQuery(id); break
+              case 'submit': if (id === query) submitSearch(); break
+              case 'qr': setQrVisible(true); break
+              case 'newGroup': openNewGroup(); break
+              case 'requests': if (requests.length) router.push('/requests'); break
+              case 'group': if (groups[id]) openGroup(id); break
+              case 'chat': if (items.some(c => c.peerId === id)) openChat(id); break
+              case 'remove': {
+                const chat = items.find(c => c.peerId === id)
+                if (chat) confirmDeleteChat(chat)
+                break
+              }
+            }
+          }}
+        />
+      ) : <>
       <View style={s.header}>
         <Text style={s.title}>Чаты</Text>
         <Pressable onPress={() => setQrVisible(true)} hitSlop={8} accessibilityLabel="Мой QR-код и сканер" style={{ marginRight: 20 }}>
@@ -165,7 +205,6 @@ export default function ChatsScreen() {
         </Pressable>
       </View>
 
-      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
       <View style={s.searchRow}>
         <Ionicons name="search" size={19} color="#96969e" />
         <TextInput
@@ -186,7 +225,8 @@ export default function ChatsScreen() {
         ) : null}
       </View>
 
-      {!active && requests.length > 0 && (
+      </>}
+      {!hasNativeHome && !active && requests.length > 0 && (
         <Pressable
           style={({ pressed }) => [s.groupRow, pressed && s.groupRowPressed]}
           onPress={() => { Keyboard.dismiss(); setQuery(''); router.push('/requests') }}
@@ -267,7 +307,7 @@ export default function ChatsScreen() {
             contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
           />
         )
-      ) : (
+      ) : hasNativeHome ? null : (
         <FlatList
           style={s.list}
           data={items}

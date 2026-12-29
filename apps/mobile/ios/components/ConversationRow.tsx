@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
+import { formatWhen } from '../utils/homeRows'
 import { PeerAvatar } from './PeerAvatar'
 import type { Conversation } from '../store/chat'
 
@@ -8,19 +9,6 @@ interface Props {
   onPress: (peerId: string) => void
   /** Long-press on the row — e.g. the Chats list's delete menu. */
   onLongPress?: (item: Conversation) => void
-}
-
-function formatWhen(epochMs: number): string {
-  if (!epochMs) return ''
-  const d = new Date(epochMs)
-  const now = new Date()
-  const sameDay = d.toDateString() === now.toDateString()
-  if (sameDay) {
-    return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-  }
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1)
-  if (d.toDateString() === yesterday.toDateString()) return 'Вчера'
-  return `${d.getDate().toString().padStart(2, '0')}.${(d.getMonth() + 1).toString().padStart(2, '0')}`
 }
 
 function ConversationRowBase({ item, onPress, onLongPress }: Props) {

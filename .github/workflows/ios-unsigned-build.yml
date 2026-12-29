@@ -104,6 +104,7 @@ jobs:
         run: |
           node scripts/contact-link.test.mjs
           node scripts/chat-receive.test.mjs
+          node scripts/home-rows.test.mjs
           npx tsc --noEmit
 
       - name: Set up Rust
@@ -278,6 +279,12 @@ jobs:
       - name: Archive (unsigned)
         working-directory: apps/mobile/ios/ios
         run: |
+          test -d "Pods/Target Support Files/SpiritUI"
+          # The project can be restored from cache. Stamp the current run after restore.
+          PLIST=SpiritChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :SpiritChannelVersion" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :SpiritChannelVersion string 1.0.0-dev.$GITHUB_RUN_NUMBER" "$PLIST"
           xcodebuild archive \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -302,6 +309,10 @@ jobs:
           # Keep the existing LiveContainer app and its data container eligible for updates.
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.mysocialapp.mobile
           test -s "$APP_PATH/main.jsbundle"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = "$GITHUB_RUN_NUMBER"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SpiritChannelVersion' "$APP_PATH/Info.plist")" = "1.0.0-dev.$GITHUB_RUN_NUMBER"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIUserInterfaceStyle' "$APP_PATH/Info.plist")" = Dark
+          test "$(/usr/libexec/PlistBuddy -c 'Print :RCTRootViewBackgroundColor' "$APP_PATH/Info.plist")" = 4278190080
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -r -y App-unsigned.ipa Payload

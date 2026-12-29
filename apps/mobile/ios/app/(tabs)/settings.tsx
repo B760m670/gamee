@@ -1,3 +1,4 @@
+import { NativeHome, hasNativeHome } from '../../components/NativeHome'
 import { UpdatesRow } from '../../components/AndroidUpdates'
 import { useState } from 'react'
 import {
@@ -45,7 +46,25 @@ export default function SettingsScreen() {
 
   return (
     <View style={s.root}>
-      <Animated.ScrollView
+      {hasNativeHome ? (
+        <View style={{ flex: 1, paddingTop: insets.top }}>
+          <NativeHome page="settings"
+            profile={{ name: displayName, username: username || '', avatar: avatarLocalPath || '',
+              fingerprint, accounts: count, uploading, error: error || '' }}
+            onAction={action => {
+              switch (action) {
+                case 'qr': setQrVisible(true); break
+                case 'edit': router.push('/settings/edit-profile'); break
+                case 'photo': if (!uploading) void pickAndUpload(); break
+                case 'username': router.push('/settings/username'); break
+                case 'accounts': router.push('/settings/accounts'); break
+                case 'privacy': router.push('/settings/privacy'); break
+                case 'network': router.push('/settings/network'); break
+              }
+            }}
+          />
+        </View>
+      ) : <Animated.ScrollView
         onScroll={reducedMotion ? undefined : onScroll}
         scrollEventThrottle={16}
         contentInsetAdjustmentBehavior="never"
@@ -94,7 +113,7 @@ export default function SettingsScreen() {
             onPress={() => router.push('/settings/network')} />
           <UpdatesRow />
         </SettingsGroup>
-      </Animated.ScrollView>
+      </Animated.ScrollView>}
 
       <QrCodeModal
         visible={qrVisible}

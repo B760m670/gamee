@@ -1,9 +1,13 @@
+import { NativeHome, hasNativeHome } from '../../components/NativeHome'
 import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export default function CallsScreen() {
   const insets = useSafeAreaInsets()
+  if (hasNativeHome) return (
+    <View style={[styles.root, { paddingTop: insets.top }]}><NativeHome page="calls" /></View>
+  )
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>

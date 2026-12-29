@@ -1,3 +1,6 @@
+import { NativeHome, hasNativeHome } from '../../components/NativeHome'
+import { contactRows } from '../../utils/homeRows'
+import { useProfileStore } from '../../store/profile'
 import { useState } from 'react'
 import { QrCodeModal } from '../../components/QrCodeModal'
 import { View, Text, Pressable, Alert, StyleSheet } from 'react-native'
@@ -17,10 +20,11 @@ export default function ContactsScreen() {
   const [qrVisible, setQrVisible] = useState(false)
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const contacts = useContactsStore(s => s.contacts)
+  const account = useProfileStore(s => s.fingerprint)
+  const contacts = useContactsStore(s => s.myFingerprint === account ? s.contacts : null)
   const removeContact = useContactsStore(s => s.removeContact)
 
-  const list = Object.values(contacts).sort((a, b) => {
+  const list = Object.values(contacts ?? {}).sort((a, b) => {
     const nameA = a.peerUsername ?? a.peerFingerprint
     const nameB = b.peerUsername ?? b.peerFingerprint
     return nameA.localeCompare(nameB)
@@ -42,9 +46,26 @@ export default function ContactsScreen() {
     const name = contact.peerUsername ? `@${contact.peerUsername}` : contact.peerFingerprint
     Alert.alert('Удалить контакт', `${name} исчезнет из списка. Переписка не удалится.`, [
       { text: 'Отмена', style: 'cancel' },
-      { text: 'Удалить', style: 'destructive', onPress: () => removeContact(contact.peerId) },
+      { text: 'Удалить', style: 'destructive', onPress: () => {
+        if (useContactsStore.getState().myFingerprint === account && useProfileStore.getState().fingerprint === account) {
+          removeContact(contact.peerId)
+        }
+      } },
     ])
   }
+
+  if (hasNativeHome) return (
+    <View style={[s.root, { paddingTop: insets.top }]}>
+      <NativeHome page="contacts" rows={contactRows(list)} onAction={(action, id) => {
+        if (action === 'qr') return setQrVisible(true)
+        const contact = contacts?.[id]
+        if (!contact) return
+        if (action === 'contact') openContact(contact)
+        if (action === 'remove') confirmRemove(contact)
+      }} />
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
+    </View>
+  )
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
