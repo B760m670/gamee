@@ -65,7 +65,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       # Read by SpiritchatCryptoCore.podspec at `pod install` time to decide
       # whether to define the SPIRITCHAT_APP_STORE Swift condition. Defaults to
