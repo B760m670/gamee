@@ -13,6 +13,25 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
     var value = ""
   }
   private var groups = [[Entry]]()
+  private var icons = [String: UIImage]()
+
+  private func icon(for entry: Entry) -> UIImage {
+    if let cached = icons[entry.route] { return cached }
+    let size = CGSize(width: 30, height: 30)
+    let configuration = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+    let symbol = UIImage(systemName: entry.symbol, withConfiguration: configuration)?
+      .withTintColor(.white, renderingMode: .alwaysOriginal)
+    let icon = UIGraphicsImageRenderer(size: size).image { _ in
+      entry.color.setFill()
+      UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8).fill()
+      if let symbol {
+        symbol.draw(at: CGPoint(x: (size.width - symbol.size.width) / 2,
+                                y: (size.height - symbol.size.height) / 2))
+      }
+    }.withRenderingMode(.alwaysOriginal)
+    icons[entry.route] = icon
+    return icon
+  }
 
   override init() {
     super.init()
@@ -84,11 +103,8 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
     content.secondaryText = row.value.isEmpty ? nil : row.value
     content.secondaryTextProperties.numberOfLines = 1
     content.secondaryTextProperties.lineBreakMode = .byTruncatingTail
-    content.image = UIImage(systemName: row.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
-    content.imageProperties.tintColor = .white
+    content.image = icon(for: row)
     content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 30)
-    content.imageProperties.backgroundColor = row.color
-    content.imageProperties.cornerRadius = 8
     content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 12)
     content.imageToTextPadding = 12
     cell.contentConfiguration = content

@@ -15,6 +15,7 @@ cat > "$app/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$id</string>
   <key>CFBundleName</key><string>HomeSmoke</string>
   <key>CFBundleVersion</key><string>1</string>
+  <key>SpiritChannelVersion</key><string>preview</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSRequiresIPhoneOS</key><true/>

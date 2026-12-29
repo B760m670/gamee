@@ -111,8 +111,29 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     settings.render(HomeProfile(name: "Новый аккаунт", uploading: true))
     settings.tableView(settings.table, didSelectRowAt: IndexPath(row: 0, section: 0))
     precondition(last.isEmpty)
-    precondition(HomeAvatar.thumbnail("https://example.invalid/avatar") == nil)
+    checkAvatarSource()
     try! "PASS".write(to: documents.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+  }
+
+  private func checkAvatarSource() {
+    precondition(HomeAvatar.thumbnail("https://example.invalid/avatar") == nil)
+    let fm = FileManager.default
+    let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let blobs = base.appendingPathComponent("Blobs", isDirectory: true)
+    try! fm.createDirectory(at: blobs, withIntermediateDirectories: true)
+    let file = blobs.appendingPathComponent(String(repeating: "a", count: 64))
+    let outside = documents.appendingPathComponent(file.lastPathComponent)
+    let png = UIGraphicsImageRenderer(size: CGSize(width: 350, height: 350)).pngData { context in
+      UIColor.green.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 350, height: 350))
+    }
+    try! png.write(to: file)
+    try! png.write(to: outside)
+    precondition(HomeAvatar.thumbnail(file.absoluteString)?.width == 320)
+    precondition(HomeAvatar.thumbnail(outside.absoluteString) == nil)
+    try! fm.removeItem(at: file)
+    try! fm.createSymbolicLink(at: file, withDestinationURL: outside)
+    precondition(HomeAvatar.thumbnail(file.absoluteString) == nil)
   }
 
   private var documents: URL {
