@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     env:
       IPHONEOS_DEPLOYMENT_TARGET: '16.4'
       SPIRITCHAT_DISTRIBUTION: direct

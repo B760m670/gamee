@@ -65,7 +65,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     env:
       # Read by SpiritchatCryptoCore.podspec at `pod install` time to decide
       # whether to define the SPIRITCHAT_APP_STORE Swift condition. Defaults to
@@ -122,9 +122,9 @@ jobs:
           # The deployment target is part of the key: it changes the code the
           # compiler emits, but no .rs file changes with it, so without this a
           # stale cache would silently keep slices built for the old minimum.
-          key: rust-crypto-core-ffi-ios-${{ runner.os }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
+          key: rust-crypto-core-ffi-ios-${{ runner.os }}-${{ runner.arch }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
           restore-keys: |
-            rust-crypto-core-ffi-ios-${{ runner.os }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-
+            rust-crypto-core-ffi-ios-${{ runner.os }}-${{ runner.arch }}-ios${{ env.IOS_DEPLOYMENT_TARGET }}-
 
       - name: Cross-compile crypto core for iOS (device + Apple Silicon simulator)
         working-directory: packages/crypto-core-ffi
@@ -186,7 +186,7 @@ jobs:
           # leaving every hashed file byte-identical, so without it an
           # app-store run could restore — and ship — a project configured for
           # the mining-enabled channel.
-          key: native-ios-project-${{ runner.os }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'apps/mobile/ios/package.json', 'apps/mobile/ios/app.json', 'apps/mobile/ios/modules/**/*.podspec', 'apps/mobile/ios/modules/**/expo-module.config.json', 'apps/mobile/ios/modules/**/*.swift', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
+          key: native-ios-project-${{ runner.os }}-${{ runner.arch }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('packages/p2p-core/operator-seeds.txt', 'apps/mobile/ios/package.json', 'apps/mobile/ios/app.json', 'apps/mobile/ios/modules/**/*.podspec', 'apps/mobile/ios/modules/**/expo-module.config.json', 'apps/mobile/ios/modules/**/*.swift', 'packages/crypto-core/**/*.rs', 'packages/crypto-core/Cargo.toml', 'packages/crypto-core-ffi/**/*.rs', 'packages/crypto-core-ffi/Cargo.toml', 'packages/p2p-core/**/*.rs', 'packages/p2p-core/Cargo.toml') }}
 
       - name: Prebuild native iOS project
         if: steps.native-project-cache.outputs.cache-hit != 'true'
@@ -203,9 +203,9 @@ jobs:
           path: |
             ~/Library/Caches/CocoaPods
             apps/mobile/ios/ios/Pods
-          key: cocoapods-${{ runner.os }}-${{ hashFiles('apps/mobile/ios/package.json', 'apps/mobile/ios/modules/**/*.podspec') }}
+          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/package.json', 'apps/mobile/ios/modules/**/*.podspec') }}
           restore-keys: |
-            cocoapods-${{ runner.os }}-
+            cocoapods-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install CocoaPods dependencies
         if: steps.native-project-cache.outputs.cache-hit != 'true'
@@ -249,9 +249,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Developer/Xcode/DerivedData
-          key: deriveddata-${{ runner.os }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('apps/mobile/ios/ios/Podfile.lock') }}
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-${{ hashFiles('apps/mobile/ios/ios/Podfile.lock') }}
           restore-keys: |
-            deriveddata-${{ runner.os }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ env.XCODE_VERSION }}-${{ env.SPIRITCHAT_DISTRIBUTION }}-
 
       - name: Detect Xcode scheme
         working-directory: apps/mobile/ios/ios
