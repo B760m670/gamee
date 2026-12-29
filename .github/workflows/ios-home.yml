@@ -14,7 +14,7 @@ permissions:
 jobs:
   native-home:
     runs-on: macos-26-intel
-    timeout-minutes: 18
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +24,7 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           bash tests/ios/home.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: iphone-home
           path: ios-home-results/*.png

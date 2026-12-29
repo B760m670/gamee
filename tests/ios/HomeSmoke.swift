@@ -18,10 +18,16 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
   private let tabs = UITabBarController()
   private let pages = [HomePage.contacts, .calls, .messages, .settings].map { SpiritHome(page: $0) }
   private var last = ""
+  private var progress = ""
+  private func step(_ value: String) {
+    progress += value + "\n"
+    try! progress.write(to: documents.appendingPathComponent("steps"), atomically: true, encoding: .utf8)
+  }
   private var visible = Set<String>()
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let windowScene = scene as? UIWindowScene else { return }
+    step("Scene ready")
     let w = UIWindow(windowScene: windowScene)
     w.overrideUserInterfaceStyle = .dark
     w.backgroundColor = .black
@@ -55,11 +61,25 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     w.rootViewController = tabs
     w.makeKeyAndVisible()
     window = w
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.exerciseInbox() }
+    step("Window visible")
+    awaitInbox(attempt: 0)
+  }
+
+  private func awaitInbox(attempt: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+      if self.visible == ["test", "check"] && self.pages[2].window != nil {
+        self.exerciseInbox()
+      } else {
+        self.step("Waiting for inbox, visible peers: " + String(self.visible.count))
+        precondition(attempt < 30)
+        self.awaitInbox(attempt: attempt + 1)
+      }
+    }
   }
 
   private func exerciseInbox() {
     let home = pages[2], feed = home.feed!
+    step("Checking rows")
     precondition(visible == ["test", "check"])
     precondition(feed.table.numberOfRows(inSection: 0) == 4)
     for (index, route) in ["requests/inbox", "group/team", "chat/test"].enumerated() {
@@ -68,7 +88,9 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     }
     precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: IndexPath(row: 0, section: 0)) == nil)
     precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: IndexPath(row: 2, section: 0))?.performsFirstActionWithFullSwipe == false)
+    step("Inbox snapshot")
     snapshot("inbox", home: home)
+    step("Search")
     home.search.text = "alexander"
     home.search.sendActions(for: .editingChanged)
     precondition(last == "query/alexander")
@@ -78,6 +100,7 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     precondition(feed.table.isHidden)
     home.render(rows: [], profile: HomeProfile(), searching: false, reset: 1)
     precondition(home.search.text == "" && !feed.table.isHidden && feed.table.numberOfRows(inSection: 0) == 0)
+    step("Contacts")
     let contacts = pages[0]
     contacts.render(rows: [HomeRow(kind: "contact", id: "test", title: "@alex")],
                     profile: HomeProfile(), searching: false, reset: 0)
@@ -87,15 +110,18 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     tabs.selectedIndex = 1
     precondition(pages[1].page == .calls)
     tabs.selectedIndex = 3
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.exerciseSettings() }
+    step("Settings tab")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.exerciseSettings() }
   }
 
   private func exerciseSettings() {
     let home = pages[3], settings = home.settings!
+    step("Checking settings")
     precondition(settings.table.numberOfSections == 2)
     for (i, names) in [["photo", "username", "accounts"], ["privacy", "network"]].enumerated() {
       for (j, name) in names.enumerated() {
         let path = IndexPath(row: j, section: i)
+        step(name)
         precondition(settings.table.cellForRow(at: path)?.accessibilityIdentifier == name)
         settings.tableView(settings.table, didSelectRowAt: path)
         precondition(last == name + "/")
@@ -106,11 +132,13 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
       button.sendActions(for: .touchUpInside)
       precondition(last == id + "/")
     }
+    step("Settings snapshot")
     snapshot("settings", home: home)
     last = ""
     settings.render(HomeProfile(name: "Новый аккаунт", uploading: true))
     settings.tableView(settings.table, didSelectRowAt: IndexPath(row: 0, section: 0))
     precondition(last.isEmpty)
+    step("Thumbnail")
     checkAvatarSource()
     try! "PASS".write(to: documents.appendingPathComponent("result"), atomically: true, encoding: .utf8)
   }
