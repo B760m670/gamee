@@ -1,0 +1,42 @@
+name: Spirit Android bindings
+description: Share exact JNI and UniFFI outputs between SpiritChat and Spirit Node
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android,x86_64-linux-android
+    - id: key
+      shell: bash
+      working-directory: .
+      run: |
+        echo "sources=$(python3 scripts/ci/ffi_key.py android)" >> "$GITHUB_OUTPUT"
+        echo "rust=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      id: ffi
+      with:
+        path: apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
+        key: android-jni-v2-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{ steps.key.outputs.rust }}-${{ steps.key.outputs.sources }}
+    - name: Build Android Rust and Kotlin bindings
+      if: steps.ffi.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: .
+      env:
+        CARGO_PROFILE_DEV_DEBUG: '0'
+        CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      run: |
+        : "${NDK_VERSION:?Missing NDK version}"
+        export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+        if ! test -d "$ANDROID_NDK_HOME"; then
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+        fi
+        cargo install cargo-ndk --locked --version 4.1.2
+        bash apps/mobile/ios/scripts/build-android-native.sh
+    - name: Check both ABIs and Kotlin bindings
+      shell: bash
+      working-directory: apps/mobile/ios/modules/spiritchat-crypto-core/android/generated
+      run: |
+        test -s java/uniffi/spiritchat_crypto_core_ffi/spiritchat_crypto_core_ffi.kt
+        for arch in arm64-v8a x86_64; do
+          readelf -lW "jniLibs/$arch/libspiritchat_crypto_core_ffi.so" | grep LOAD
+        done
