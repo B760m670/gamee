@@ -57,7 +57,7 @@ export default function EditProfileScreen() {
       'Выйти из аккаунта?',
       otherAccountRemains
         ? 'Вернуться обратно можно только по фразе восстановления этого аккаунта. Другой зарегистрированный на устройстве аккаунт станет активным.'
-        : 'Здесь нет сервера — вернуться обратно можно только по фразе восстановления. Убедись, что сохранил её (Настройки → Фраза восстановления), иначе аккаунт будет утерян навсегда.',
+        : 'Для входа понадобится фраза восстановления. Сохраните её до выхода, иначе доступ к аккаунту будет потерян.',
       [
         { text: 'Отмена', style: 'cancel' },
         {
@@ -145,11 +145,11 @@ export default function EditProfileScreen() {
           </View>
           <View style={s.fieldRow}>
             <Text style={s.fieldLabel}>Идентификатор</Text>
-            <Text style={s.fingerprintValue}>{fingerprint}</Text>
+            <Text selectable style={s.fingerprintValue}>{fingerprint}</Text>
           </View>
         </View>
         <Text style={s.fingerprintHint}>
-          Это криптографический отпечаток твоего устройства — сравни его с собеседником лично или по другому каналу, чтобы убедиться, что переписка не подменена. Он не редактируется и не зависит от имени.
+          Для проверки аккаунта сверьте эти цифры с собеседником при встрече или по другому каналу.
         </Text>
 
         <Pressable
@@ -162,7 +162,7 @@ export default function EditProfileScreen() {
           </View>
         </Pressable>
         <Text style={s.fingerprintHint}>
-          Необязательно — если задать, тебя можно будет найти по точному @имени. Публикуется в открытой P2P-сети без сервера, поэтому уникальность не гарантирована железно.
+          Имя видно всем. По нему вас смогут найти в поиске.
         </Text>
 
         <Pressable
@@ -240,14 +240,14 @@ const s = StyleSheet.create({
   btnLabel:     { color: '#fff', fontSize: 17, fontWeight: '500' },
   btnLabelDone: { color: '#fff', fontSize: 17, fontWeight: '600' },
 
-  group:       { backgroundColor: '#111114', borderRadius: 16, overflow: 'hidden' },
+  group:       { backgroundColor: '#1c1c1e', borderRadius: 20, overflow: 'hidden' },
   fieldRow:    { paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
   fieldBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#27272a' },
   fieldLabel:  { color: '#a1a1aa', fontSize: 12, fontWeight: '500' },
   fieldInput:  { color: '#fff', fontSize: 16, paddingVertical: 2 },
 
   fingerprintValue: { color: '#fff', fontSize: 15, fontVariant: ['tabular-nums'], marginTop: 2 },
-  fingerprintHint:  { color: '#52525b', fontSize: 12, lineHeight: 17, marginTop: 8, marginHorizontal: 4 },
+  fingerprintHint:  { color: '#a0a0a7', fontSize: 13, lineHeight: 18, marginTop: 8, marginHorizontal: 12 },
 
   recoveryRow:        {},
   recoveryRowPressed: { backgroundColor: '#1a1a1e' },

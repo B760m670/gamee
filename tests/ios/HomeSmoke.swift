@@ -1,0 +1,178 @@
+import UIKit
+
+// Only synthetic rows. Run on a disposable simulator, without the P2P node,
+// access to real accounts or a React Native runtime.
+@main
+final class SmokeApp: UIResponder, UIApplicationDelegate {
+  var window: UIWindow?
+  func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                   options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+    let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+    config.delegateClass = SmokeScene.self
+    return config
+  }
+}
+
+final class SmokeScene: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+  private let tabs = UITabBarController()
+  private let pages = [HomePage.contacts, .calls, .messages, .settings].map { SpiritHome(page: $0) }
+  private var last = ""
+  private var progress = ""
+  private func step(_ value: String) {
+    progress += value + "\n"
+    try! progress.write(to: documents.appendingPathComponent("steps"), atomically: true, encoding: .utf8)
+  }
+  private var visible = Set<String>()
+
+  func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+    guard let windowScene = scene as? UIWindowScene else { return }
+    step("Scene ready")
+    let w = UIWindow(windowScene: windowScene)
+    w.overrideUserInterfaceStyle = .dark
+    w.backgroundColor = .black
+    let symbols = ["person.2", "phone", "bubble.left", "gearshape"]
+    tabs.viewControllers = pages.enumerated().map { index, home in
+      let controller = UIViewController()
+      controller.tabBarItem = UITabBarItem(title: home.page.title, image: UIImage(systemName: symbols[index]), tag: index)
+      controller.view.backgroundColor = .black
+      home.translatesAutoresizingMaskIntoConstraints = false
+      controller.view.addSubview(home)
+      NSLayoutConstraint.activate([
+        home.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
+        home.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
+        home.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
+        home.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor),
+      ])
+      home.action = { [weak self] key, id in self?.last = key + "/" + id }
+      return controller
+    }
+    tabs.selectedIndex = 2
+    let chats = pages[2]
+    chats.visible = { [weak self] ids in self?.visible = Set(ids) }
+    chats.render(rows: [
+      HomeRow(kind: "requests", id: "inbox", title: "Запросы на переписку", time: "2"),
+      HomeRow(kind: "group", id: "team", title: "Друзья"),
+      HomeRow(kind: "chat", id: "test", title: "@alex", subtitle: "Привет! Как дела?", time: "12:04", initials: "А"),
+      HomeRow(kind: "chat", id: "check", title: "@daria", subtitle: "Увидимся завтра", time: "11:42", initials: "Д"),
+    ], profile: HomeProfile(), searching: false, reset: 0)
+    pages[3].render(rows: [], profile: HomeProfile(name: "Александр", fingerprint: "1234 5678 9012",
+      username: "alexander", accounts: 2), searching: false, reset: 0)
+    w.rootViewController = tabs
+    w.makeKeyAndVisible()
+    window = w
+    step("Window visible")
+    awaitInbox(attempt: 0)
+  }
+
+  private func awaitInbox(attempt: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+      if self.visible == ["test", "check"] && self.pages[2].window != nil {
+        self.exerciseInbox()
+      } else {
+        self.step("Waiting for inbox, visible peers: " + String(self.visible.count))
+        precondition(attempt < 30)
+        self.awaitInbox(attempt: attempt + 1)
+      }
+    }
+  }
+
+  private func exerciseInbox() {
+    let home = pages[2], feed = home.feed!
+    step("Checking rows")
+    precondition(visible == ["test", "check"])
+    precondition(feed.table.numberOfRows(inSection: 0) == 4)
+    for (index, route) in ["requests/inbox", "group/team", "chat/test"].enumerated() {
+      feed.tableView(feed.table, didSelectRowAt: IndexPath(row: index, section: 0))
+      precondition(last == route)
+    }
+    precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: IndexPath(row: 0, section: 0)) == nil)
+    precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: IndexPath(row: 2, section: 0))?.performsFirstActionWithFullSwipe == false)
+    step("Inbox snapshot")
+    snapshot("inbox", home: home)
+    step("Search")
+    home.search.text = "alexander"
+    home.search.sendActions(for: .editingChanged)
+    precondition(last == "query/alexander")
+    _ = home.textFieldShouldReturn(home.search)
+    precondition(last == "submit/alexander")
+    home.render(rows: [], profile: HomeProfile(), searching: true, reset: 0)
+    precondition(feed.table.isHidden)
+    home.render(rows: [], profile: HomeProfile(), searching: false, reset: 1)
+    precondition(home.search.text == "" && !feed.table.isHidden && feed.table.numberOfRows(inSection: 0) == 0)
+    step("Contacts")
+    let contacts = pages[0]
+    contacts.render(rows: [HomeRow(kind: "contact", id: "test", title: "@alex")],
+                    profile: HomeProfile(), searching: false, reset: 0)
+    tabs.selectedIndex = 0
+    contacts.feed!.tableView(contacts.feed!.table, didSelectRowAt: IndexPath(row: 0, section: 0))
+    precondition(last == "contact/test")
+    tabs.selectedIndex = 1
+    precondition(pages[1].page == .calls)
+    tabs.selectedIndex = 3
+    step("Settings tab")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.exerciseSettings() }
+  }
+
+  private func exerciseSettings() {
+    let home = pages[3], settings = home.settings!
+    step("Checking settings")
+    precondition(settings.table.numberOfSections == 2)
+    for (i, names) in [["photo", "username", "accounts"], ["privacy", "network"]].enumerated() {
+      for (j, name) in names.enumerated() {
+        let path = IndexPath(row: j, section: i)
+        step(name)
+        precondition(settings.table.cellForRow(at: path)?.accessibilityIdentifier == name)
+        settings.tableView(settings.table, didSelectRowAt: path)
+        precondition(last == name + "/")
+      }
+    }
+    for id in ["edit", "qr", "photo"] {
+      let button = settings.header.subviews.first { $0.accessibilityIdentifier == id } as! UIButton
+      button.sendActions(for: .touchUpInside)
+      precondition(last == id + "/")
+    }
+    step("Settings snapshot")
+    snapshot("settings", home: home)
+    last = ""
+    settings.render(HomeProfile(name: "Новый аккаунт", uploading: true))
+    settings.tableView(settings.table, didSelectRowAt: IndexPath(row: 0, section: 0))
+    precondition(last.isEmpty)
+    step("Thumbnail")
+    checkAvatarSource()
+    try! "PASS".write(to: documents.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+  }
+
+  private func checkAvatarSource() {
+    precondition(HomeAvatar.thumbnail("https://example.invalid/avatar") == nil)
+    let fm = FileManager.default
+    let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let blobs = base.appendingPathComponent("Blobs", isDirectory: true)
+    try! fm.createDirectory(at: blobs, withIntermediateDirectories: true)
+    let file = blobs.appendingPathComponent(String(repeating: "a", count: 64))
+    let outside = documents.appendingPathComponent(file.lastPathComponent)
+    let png = UIGraphicsImageRenderer(size: CGSize(width: 350, height: 350)).pngData { context in
+      UIColor.green.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 350, height: 350))
+    }
+    try! png.write(to: file)
+    try! png.write(to: outside)
+    precondition(HomeAvatar.thumbnail(file.absoluteString)?.width == 320)
+    precondition(HomeAvatar.thumbnail(outside.absoluteString) == nil)
+    try! fm.removeItem(at: file)
+    try! fm.createSymbolicLink(at: file, withDestinationURL: outside)
+    precondition(HomeAvatar.thumbnail(file.absoluteString) == nil)
+  }
+
+  private var documents: URL {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+  }
+  private func snapshot(_ name: String, home: SpiritHome) {
+    let window = self.window!
+    precondition(home.window === window && home.bounds.width > 300)
+    let image = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in
+      window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    try! image.write(to: documents.appendingPathComponent(name + ".png"))
+  }
+}

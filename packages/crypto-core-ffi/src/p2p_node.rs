@@ -87,6 +87,15 @@ fn parse_multiaddrs(texts: &[String]) -> FfiResult<Vec<Multiaddr>> {
     texts.iter().map(|text| parse_multiaddr(text)).collect()
 }
 
+#[derive(uniffi::Record)]
+pub struct FfiVolunteerStatus {
+    pub requested: bool,
+    pub enabled: bool,
+    pub reservations: u32,
+    pub circuits: u32,
+    pub accepted: u32,
+}
+
 #[derive(uniffi::Object)]
 pub struct FfiP2pNode {
     network: spiritchat_p2p_core::NetworkControl,
@@ -146,6 +155,19 @@ impl FfiP2pNode {
 
     pub fn set_public_directory(&self, text: String) -> FfiResult<u32> {
         Ok(self.network.set_public_directory(&text)?)
+    }
+
+    pub fn volunteer_status(&self) -> FfiVolunteerStatus {
+        let status = self.network.volunteer_status();
+        FfiVolunteerStatus {
+            requested: status.requested, enabled: status.enabled,
+            reservations: status.reservations, circuits: status.circuits, accepted: status.accepted,
+        }
+    }
+
+    pub fn set_volunteer_relay(&self, enabled: bool) -> FfiResult<()> {
+        if self.command_tx.is_closed() { return Err(ledger_err("node stopped")); }
+        Ok(self.network.set_volunteer_relay(enabled)?)
     }
 
     pub fn bootstrap_peers(&self) -> Vec<String> {

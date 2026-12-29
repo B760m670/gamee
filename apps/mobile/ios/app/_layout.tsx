@@ -2,10 +2,11 @@ import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
 import { AndroidUpdates } from '../components/AndroidUpdates'
 import { Component, useEffect } from 'react'
 import { View, Text, ScrollView } from 'react-native'
-import { Stack } from 'expo-router'
+import { DarkTheme, Stack, ThemeProvider } from 'expo-router'
+import * as SystemUI from 'expo-system-ui'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
-import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { useFonts, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-fonts/nunito'
 import {
@@ -22,6 +23,14 @@ import { useContactsStore } from '../store/contacts'
 import { useConsentStore } from '../store/consent'
 import { useNetworkStore } from '../store/network'
 import { handlePeerAvatarEvent } from '../store/peerAvatars'
+
+// During interactive dismissals iOS exposes the window behind the stack.
+// Apply the same opaque color to the native window and navigation scenes.
+const background = '#000000'
+const theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background, card: background, primary: '#3789ff' } }
+void SystemUI.setBackgroundColorAsync(background).catch(() => {
+  // app.json also sets the native launch color.
+})
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 2 } },
@@ -45,29 +54,16 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Er
   }
 }
 
-/**
- * Global, always-visible surface for `p2pStartupError` (see profile.ts's
- * doc comment on the field) — onboarding no longer blocks on a P2P
- * startup failure, so this is the only place left where the real
- * underlying reason is still shown, in an environment (sideloaded via
- * LiveContainer) where standard OS crash/diagnostic logs aren't reliably
- * reachable. Not dismissible: it reflects live state (see profile.ts's
- * background retry loop in `bootstrap`) and disappears on its own the
- * moment P2P actually comes up.
- */
-function P2pStartupErrorBanner() {
-  const error = useProfileStore(s => s.p2pStartupError)
-  if (!error) return null
+// Keep diagnostics in Settings. The banner must never cover a back button.
+function ConnectionNotice() {
+  const insets = useSafeAreaInsets()
+  const failed = useProfileStore(s => !!s.p2pStartupError)
+  if (!failed) return null
   return (
-    <View style={{
-      position: 'absolute', top: 50, left: 12, right: 12, zIndex: 999,
-      backgroundColor: 'rgba(127,29,29,0.92)', borderRadius: 12, borderWidth: 1, borderColor: '#b91c1c',
-      padding: 12,
-    }}>
-      <Text style={{ color: '#fecaca', fontSize: 11, fontWeight: '700', marginBottom: 4 }}>
-        P2P не запустился
+    <View pointerEvents="none" style={{ backgroundColor: '#361d20', padding: 8, paddingBottom: Math.max(8, insets.bottom) }}>
+      <Text accessibilityRole="alert" style={{ color: '#ffb4b1', textAlign: 'center', fontSize: 13 }}>
+        Нет связи. Пробуем подключиться снова…
       </Text>
-      <Text style={{ color: '#fecaca', fontSize: 11 }}>{error}</Text>
     </View>
   )
 }
@@ -145,15 +141,12 @@ export default function RootLayout() {
         <SafeAreaProvider style={{ backgroundColor: '#000000' }}>
           <QueryClientProvider client={queryClient}>
             <StatusBar style="light" />
-            <P2pStartupErrorBanner />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: '#000000' },
-              }}
-            >
-              <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
-            </Stack>
+            <ThemeProvider value={theme}>
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: background } }}>
+                <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
+              </Stack>
+              <ConnectionNotice />
+            </ThemeProvider>
             <AndroidUpdates />
           </QueryClientProvider>
         </SafeAreaProvider>

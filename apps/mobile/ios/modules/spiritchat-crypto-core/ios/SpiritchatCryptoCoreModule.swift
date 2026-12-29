@@ -50,7 +50,7 @@ private func removeAccountSlot(_ slot: Int) throws {
     MiningController.shared.stop()
     MixRelayController.shared.stop()
   }
-  P2pSession.stop(slot: slot)
+  try P2pSession.stop(slot: slot)
   IdentitySession.removeSlot(slot)
   if wasActive, let fallback = IdentitySession.occupiedSlots().first {
     try IdentitySession.switchTo(slot: fallback)
@@ -248,6 +248,20 @@ public class SpiritchatCryptoCoreModule: Module {
     // far away can reach this device at all.
     Function("p2pListenAddresses") { () throws -> [String] in
       try requireP2pSession().currentListenAddresses()
+    }
+
+    Function("p2pVolunteerStatus") { (peerId: String) throws -> [String: Any] in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      let state = session.node.volunteerStatus()
+      return ["requested": state.requested, "enabled": state.enabled, "reservations": Int(state.reservations),
+              "circuits": Int(state.circuits), "accepted": Int(state.accepted)]
+    }
+
+    Function("p2pSetVolunteerRelay") { (peerId: String, enabled: Bool) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      try session.node.setVolunteerRelay(enabled: enabled)
     }
 
     Function("p2pBootstrapPeers") { (peerId: String) throws -> [String] in

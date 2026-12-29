@@ -30,7 +30,7 @@ export function NodeScanner({ onScan }: { onScan: (address: string) => void }) {
     <Pressable accessibilityRole="button" onPress={start}>
       <Text style={styles.action}>Сканировать QR-код узла</Text>
     </Pressable>
-    {open && <Modal visible onRequestClose={close} animationType="slide">
+    {open && <Modal backdropColor="#000000" visible onRequestClose={close} animationType="slide">
       <View style={styles.wrap}>
         <CameraView style={StyleSheet.absoluteFill} facing="back"
           barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
@@ -44,7 +44,7 @@ export function NodeScanner({ onScan }: { onScan: (address: string) => void }) {
             onScan(data)
           }} />
         <View style={[styles.bar, { paddingTop: insets.top + 12 }]}>
-          <Text style={styles.title}>QR-код сетевого адреса Spirit Node</Text>
+          <Text style={styles.title}>QR-код узла SpiritChat или Spirit Node</Text>
           <Pressable accessibilityRole="button" onPress={close}>
             <Text style={styles.action}>Отмена</Text>
           </Pressable>

@@ -1,12 +1,17 @@
 import { confirmDiscovery } from '../../utils/discoveryConsent'
 import { useEffect, useState } from 'react'
-import { Alert, Switch, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
+import { Alert, Platform, Share, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import QRCode from 'react-native-qrcode-svg'
+import { SettingsGroup, SettingsRow, SettingsSwitch } from '../../components/SettingsRow'
 import { GlassView } from '../../components/GlassView'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   p2pIsReady,
+  volunteerStatus,
+  setVolunteerRelay,
+  type VolunteerStatus,
   p2pDial,
   bootstrapPeers,
   setBootstrapPeers,
@@ -21,7 +26,7 @@ import {
 import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { useProfileStore } from '../../store/profile'
 import { NodeScanner } from '../../components/NodeScanner'
-import { appendNodeQr, entryPointStatus } from '../../utils/nodeAddress'
+import { appendNodeQr, entryPointStatus, volunteerAddresses } from '../../utils/nodeAddress'
 import { invitationRoute } from '../../utils/contactLink'
 
 /**
@@ -94,6 +99,7 @@ export default function NetworkScreen() {
   const network = useAccountNetwork(s => s)
   const { connectedPeers, ledgerPeers, knownMixRelays, locallyDiscovered, chainHeight, syncedAt,
     lastSyncFailure, lastDialFailure } = network
+  const [diagnostics, setDiagnostics] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const [relayAddress, setRelayAddress] = useState('')
   const [dialMessage, setDialMessage] = useState<string | null>(null)
@@ -105,7 +111,7 @@ export default function NetworkScreen() {
   const [nameStatus, setNameStatus] = useState('')
   useEffect(() => {
     let active = true
-    if (!internetEnabled || !username || !peerId) {
+    if (!diagnostics || !internetEnabled || !username || !peerId) {
       setNameStatus('')
       return
     }
@@ -118,7 +124,7 @@ export default function NetworkScreen() {
           : 'Имя подтверждено локально. Для объявления нужен маршрут и связь с другими узлами Spirit.')
     }).catch(() => { if (active) setNameStatus('Не удалось проверить имя.') })
     return () => { active = false }
-  }, [internetEnabled, username, peerId, network.chainHash, network.syncedAt])
+  }, [diagnostics, internetEnabled, username, peerId, network.chainHash, network.syncedAt])
   function setDiscovery(enabled: boolean) {
     try {
       configureInternet(peerId, enabled, username)
@@ -129,7 +135,9 @@ export default function NetworkScreen() {
   }
   function toggleDiscovery(enabled: boolean) {
     if (!enabled) return setDiscovery(false)
-    confirmDiscovery(() => setDiscovery(true))
+    confirmDiscovery(() => {
+      if (peerId && peerId === useProfileStore.getState().peerId) setDiscovery(true)
+    })
   }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -190,155 +198,162 @@ export default function NetworkScreen() {
 
   const reachability = classifyReachability(snapshot.listenAddresses)
   const copy = REACHABILITY_COPY[reachability.kind]
+  const failed = !snapshot.ready && !!snapshot.startupError
+  const state = failed ? 'Не удалось подключиться' : !snapshot.ready ? 'Подключаемся…'
+    : syncPeer ? 'Есть соединение' : connectedPeers.length ? 'Проверяем соединение…' : 'Ищем устройства…'
 
   return (
     <View style={[s.root, { paddingTop: insets.top + 10 }]}>
       <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
+        <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Назад">
           <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
             <Ionicons name="chevron-back" size={22} color="#fff" />
           </GlassView>
         </Pressable>
         <Text style={s.title}>Сеть</Text>
+        <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40, paddingHorizontal: 20, gap: 24 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40, paddingHorizontal: 16, gap: 22 }}>
 
-        <Section title="Достижимость">
-          <View style={s.row}>
-            <View style={[s.dot, { backgroundColor: TONE_COLOR[copy.tone] }]} />
-            <Text style={s.rowValue}>{copy.label}</Text>
-          </View>
-          <Text style={s.hint}>{copy.detail}</Text>
-        </Section>
+        <View style={[s.row, s.status]}>
+          <View style={[s.dot, { backgroundColor: failed ? TONE_COLOR.bad : syncPeer && snapshot.ready ? TONE_COLOR.good : TONE_COLOR.warn }]} />
+          <Text accessibilityLiveRegion="polite" style={s.rowValue}>{state}</Text>
+        </View>
 
-        <Section title="Автоматическое подключение">
-          <Text style={s.rowValue}>{
-            !snapshot.ready ? 'Ожидаем запуск' : syncPeer ? 'Есть связь с сетью Spirit'
-            : connectedPeers.length ? 'Проверяем совместимость устройств' : 'Ищем соседние и знакомые устройства'
-          }</Text>
-          <Text style={s.hint}>SpiritChat подключается самостоятельно. Отдельное приложение Spirit Node нужно только тем, кто хочет поддерживать сеть.</Text>
-          {internetEnabled && network.directory !== 'idle' && <Text style={s.hint}>{
-            network.directory === 'loading' ? 'Проверяем дополнительные адреса…' :
-            network.directory === 'empty' ? 'В общем списке пока нет узлов. Поиск рядом и по сохранённым адресам продолжается.' :
-            network.directory === 'ready' ? 'Получены дополнительные адреса. Доступность проверяется при подключении.' :
-            'Общий список временно недоступен. Повторим автоматически.'
-          }</Text>}
-          <Pressable onPress={() => setAdvanced(v => !v)} accessibilityRole="button" accessibilityState={{ expanded: advanced }}>
-            <Text style={s.connectLabel}>{advanced ? 'Скрыть ручную настройку' : 'Ручная настройка'}</Text>
-          </Pressable>
-        </Section>
-
-        {advanced && peerId && <EntryPoints key={peerId} peerId={peerId} />}
-
-        <Section title="Разные сети и LTE">
-          <View style={s.row}>
-            <Text style={[s.rowValue, { flex: 1 }]}>Обнаружение через интернет</Text>
-            <Switch value={internetEnabled} onValueChange={toggleDiscovery} disabled={!peerId} accessibilityLabel="Обнаружение через интернет" />
-          </View>
-          <Text style={s.hint}>
-            {internetEnabled
-              ? invitationRoute(snapshot.listenAddresses, peerId)
-                ? 'Есть маршрут для связи. Для поиска по имени дождитесь синхронизации реестра.'
-                : reachability.kind === 'relayed'
-                  ? 'Есть резервирование у ретранслятора. Вход из другой сети пока не подтверждён.'
-                  : 'Ищем доступный ретранслятор. Пока маршрут не получен, связь через разные сети может не работать.'
-              : 'Для поиска по имени через разные сети включите обнаружение на обоих устройствах. Настройка сохраняется отдельно для каждого аккаунта.'}
+        <View>
+          <SettingsGroup>
+            <SettingsSwitch title="Обнаружение через интернет" icon="globe-outline" color="#2588ed"
+              value={internetEnabled} disabled={!peerId} onChange={toggleDiscovery} />
+            {internetEnabled && <SettingsRow separator icon="at" color="#20a8df" title="Имя пользователя"
+              value={username ? '@' + username : 'Задать'} onPress={() => router.push('/settings/username')} />}
+            <SettingsRow separator title="Прямая доставка" icon="flash" color="#ed941b"
+              onPress={() => router.push('/settings/privacy')} />
+          </SettingsGroup>
+          <Text style={[s.hint, s.caption]}>
+            {failed ? 'Попробуем снова. Подробности в разделе «Диагностика».'
+              : !internetEnabled ? 'Для поиска по имени в разных сетях включите обнаружение на обоих устройствах.'
+              : !username ? 'Задайте имя, чтобы вас могли найти. Можно также поделиться QR-кодом.'
+              : !syncPeer ? 'Поиск по имени станет доступен после подключения.'
+              : 'Для поиска укажите точное имя собеседника в разделе «Чаты».'}
           </Text>
-          {internetEnabled && reservationError && reachability.kind !== 'relayed' ? (
-            <Text style={s.hint}>Узел не предоставил маршрут. Попробуем другой автоматически.</Text>
-          ) : null}
-          {internetEnabled && <Field label={username ? '@' + username : 'Поиск по имени'} value={
-            username ? nameStatus || 'Проверяем имя…' : 'Имя не задано. Для знакомства используйте QR-код.'
-          } />}
-          {internetEnabled && <Pressable onPress={() => router.push('/settings/username')} accessibilityRole="button">
-            <Text style={s.connectLabel}>Проверить имя пользователя</Text>
-          </Pressable>}
-          <Pressable onPress={() => router.push('/settings/privacy')} accessibilityRole="button">
-            <Text style={s.connectLabel}>Настройки прямой доставки</Text>
-          </Pressable>
-        </Section>
+        </View>
 
-        <Section title="Узел">
-          <Field label="Активный аккаунт" value={account} />
-          <Field label="Состояние" value={snapshot.ready ? 'запущен' : 'не запущен'} />
-          {snapshot.startupError ? (
-            <Field label="Ошибка запуска" value={snapshot.startupError} mono />
-          ) : null}
-          <Field label="Peer ID" value={snapshot.peerId ?? '—'} mono />
-          <Field
-            label="Высота цепочки"
-            value={chainHeight === null ? 'нет данных' : String(chainHeight)}
-          />
-          <Field label="Узлы SpiritChat" value={String(ledgerPeers.length)} />
-          <Field label="Связь с mix-ретрансляторами" value={String(knownMixRelays.filter(id => connectedPeers.includes(id)).length)} />
-          <Field label="Реестр имён" value={
-            lastSyncFailure ? 'Последняя проверка не удалась' : syncedAt !== null ? 'Проверен по цепочке пира' : ledgerPeers.length ? 'Ожидает синхронизации' : 'Ожидает узел SpiritChat'
-          } />
-          {lastSyncFailure ? <Text style={s.hint}>Ошибка синхронизации — {lastSyncFailure}</Text> : null}
-          {syncPeer ? (
-            <Pressable onPress={checkLedger} accessibilityRole="button" disabled={checking}>
-              <Text style={s.connectLabel}>{checking ? 'Проверяем реестр…' : 'Синхронизировать реестр имён'}</Text>
-            </Pressable>
-          ) : null}
-          {syncMessage ? <Text style={s.hint}>{syncMessage}</Text> : null}
-        </Section>
+        <SettingsGroup>
+          {peerId && snapshot.peerId === peerId && <VolunteerRelay key={peerId} peerId={peerId}
+            listeners={snapshot.listenAddresses} />}
+          <SettingsRow title="Ручная настройка" icon="options" color="#7b65dd" separator={!!peerId && snapshot.peerId === peerId}
+            expanded={advanced} onPress={() => setAdvanced(v => !v)} />
+          {advanced && <View style={s.details}>
+            {peerId && <EntryPoints key={peerId} peerId={peerId} />}
+            <Section title="Подключить известный узел">
+              <Text style={s.hint}>Введите адрес ноды SpiritChat, если автоматическое обнаружение не сработало.</Text>
+              <TextInput
+                accessibilityLabel="Адрес ноды SpiritChat"
+                style={s.addressInput}
+                placeholder="/dns4/host/tcp/4001/p2p/PeerID"
+                placeholderTextColor="#71717a"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={relayAddress}
+                onChangeText={setRelayAddress}
+                onSubmitEditing={connectToRelay}
+              />
+              <Pressable onPress={connectToRelay} accessibilityRole="button">
+                <Text style={s.connectLabel}>Подключиться</Text>
+              </Pressable>
+              {dialMessage ? <Text style={s.hint}>{dialMessage}</Text> : null}
+              {requestedPeer ? <Text style={s.hint}>{
+                ledgerPeers.includes(requestedPeer) ? 'Узел SpiritChat подключён.'
+                  : connectedPeers.includes(requestedPeer) ? 'Транспорт подключён. Проверяем протокол SpiritChat.'
+                  : lastDialFailure?.peerId === requestedPeer ? lastDialFailure.reason
+                  : 'Ожидаем соединения с узлом.'
+              }</Text> : null}
+            </Section>
+          </View>}
+          <SettingsRow title="Диагностика" icon="pulse" color="#62748a" separator
+            expanded={diagnostics} onPress={() => setDiagnostics(v => !v)} />
+          {diagnostics && <View style={s.details}>
+            <Section title="Достижимость">
+              <View style={s.row}>
+                <View style={[s.dot, { backgroundColor: TONE_COLOR[copy.tone] }]} />
+                <Text style={s.rowValue}>{copy.label}</Text>
+              </View>
+              <Text style={s.hint}>{copy.detail}</Text>
+            </Section>
+            <Section title="Подключение">
+              {internetEnabled && network.directory !== 'idle' && <Text style={s.hint}>{
+                network.directory === 'loading' ? 'Проверяем дополнительные адреса…' :
+                network.directory === 'empty' ? 'В общем списке пока нет узлов. Поиск рядом и по сохранённым адресам продолжается.' :
+                network.directory === 'ready' ? 'Получены дополнительные адреса. Доступность проверяется при подключении.' :
+                'Общий список временно недоступен. Повторим автоматически.'
+              }</Text>}
+              {internetEnabled && reservationError && reachability.kind !== 'relayed' ? (
+                <Text style={s.hint}>Узел не предоставил маршрут. Попробуем другой автоматически.</Text>
+              ) : null}
+              {internetEnabled && <Field label={username ? '@' + username : 'Поиск по имени'} value={
+                username ? nameStatus || 'Проверяем имя…' : 'Имя не задано. Для знакомства используйте QR-код.'
+              } />}
+              <Text style={s.hint}>{!internetEnabled ? 'Обнаружение через интернет выключено.' :
+                invitationRoute(snapshot.listenAddresses, peerId) ? 'Есть адрес для приглашения через интернет.' :
+                'Адрес для приглашения через интернет пока не получен.'}</Text>
+            </Section>
+            <Section title="Узел">
+              <Field label="Активный аккаунт" value={account} />
+              <Field label="Состояние" value={snapshot.ready ? 'запущен' : 'не запущен'} />
+              {snapshot.startupError ? (
+                <Field label="Ошибка запуска" value={snapshot.startupError} mono />
+              ) : null}
+              <Field label="Peer ID" value={snapshot.peerId ?? '—'} mono />
+              <Field
+                label="Высота цепочки"
+                value={chainHeight === null ? 'нет данных' : String(chainHeight)}
+              />
+              <Field label="Узлы SpiritChat" value={String(ledgerPeers.length)} />
+              <Field label="Связь с mix-ретрансляторами" value={String(knownMixRelays.filter(id => connectedPeers.includes(id)).length)} />
+              <Field label="Реестр имён" value={
+                lastSyncFailure ? 'Последняя проверка не удалась' : syncedAt !== null ? 'Проверен по цепочке пира' : ledgerPeers.length ? 'Ожидает синхронизации' : 'Ожидает узел SpiritChat'
+              } />
+              {lastSyncFailure ? <Text style={s.hint}>Ошибка синхронизации — {lastSyncFailure}</Text> : null}
+              {syncPeer ? (
+                <Pressable onPress={checkLedger} accessibilityRole="button" disabled={checking}>
+                  <Text style={s.connectLabel}>{checking ? 'Проверяем реестр…' : 'Синхронизировать реестр имён'}</Text>
+                </Pressable>
+              ) : null}
+              {syncMessage ? <Text style={s.hint}>{syncMessage}</Text> : null}
+            </Section>
 
-        <Section title={`Соединения (${connectedPeers.length})`}>
-          {connectedPeers.length === 0 ? (
-            <Text style={s.hint}>
-              Нет активных соединений.
-            </Text>
-          ) : (
-            connectedPeers.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)
-          )}
-        </Section>
+            <Section title={`Соединения (${connectedPeers.length})`}>
+              {connectedPeers.length === 0 ? (
+                <Text style={s.hint}>
+                  Нет активных соединений.
+                </Text>
+              ) : (
+                connectedPeers.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)
+              )}
+            </Section>
 
-        <Section title={`Слушает (${snapshot.listenAddresses.length})`}>
-          {snapshot.listenAddresses.length === 0 ? (
-            <Text style={s.hint}>Нет адресов.</Text>
-          ) : (
-            snapshot.listenAddresses.map(addr => <Text key={addr} style={s.mono}>{addr}</Text>)
-          )}
-        </Section>
+            <Section title={`Слушает (${snapshot.listenAddresses.length})`}>
+              {snapshot.listenAddresses.length === 0 ? (
+                <Text style={s.hint}>Нет адресов.</Text>
+              ) : (
+                snapshot.listenAddresses.map(addr => <Text key={addr} style={s.mono}>{addr}</Text>)
+              )}
+            </Section>
 
-        {locallyDiscovered.length > 0 ? (
-          <Section title={`Найдены в локальной сети (${locallyDiscovered.length})`}>
-            {locallyDiscovered.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)}
-          </Section>
-        ) : null}
-
-        {advanced && <Section title="Подключить известный узел">
-          <Text style={s.hint}>Введите адрес ноды SpiritChat, если автоматическое обнаружение не сработало.</Text>
-          <TextInput
-            accessibilityLabel="Адрес ноды SpiritChat"
-            style={s.addressInput}
-            placeholder="/dns4/host/tcp/4001/p2p/PeerID"
-            placeholderTextColor="#71717a"
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={relayAddress}
-            onChangeText={setRelayAddress}
-            onSubmitEditing={connectToRelay}
-          />
-          <Pressable onPress={connectToRelay} accessibilityRole="button">
-            <Text style={s.connectLabel}>Подключиться</Text>
-          </Pressable>
-          {dialMessage ? <Text style={s.hint}>{dialMessage}</Text> : null}
-          {requestedPeer ? <Text style={s.hint}>{
-            ledgerPeers.includes(requestedPeer) ? 'Узел SpiritChat подключён.'
-              : connectedPeers.includes(requestedPeer) ? 'Транспорт подключён. Проверяем протокол SpiritChat.'
-              : lastDialFailure?.peerId === requestedPeer ? lastDialFailure.reason
-              : 'Ожидаем соединения с узлом.'
-          }</Text> : null}
-        </Section>}
-
-        {lastDialFailure ? (
-          <Section title="Последняя неудачная попытка">
-            <Field label="Пир" value={lastDialFailure.peerId ?? 'неизвестен'} mono />
-            <Field label="Причина" value={lastDialFailure.reason} mono />
-          </Section>
-        ) : null}
+            {locallyDiscovered.length > 0 ? (
+              <Section title={`Найдены в локальной сети (${locallyDiscovered.length})`}>
+                {locallyDiscovered.map(peerId => <Text key={peerId} style={s.mono}>{peerId}</Text>)}
+              </Section>
+            ) : null}
+            {lastDialFailure ? (
+              <Section title="Последняя неудачная попытка">
+                <Field label="Пир" value={lastDialFailure.peerId ?? 'неизвестен'} mono />
+                <Field label="Причина" value={lastDialFailure.reason} mono />
+              </Section>
+            ) : null}
+          </View>}
+        </SettingsGroup>
 
       </ScrollView>
     </View>
@@ -362,6 +377,71 @@ function readNativeSnapshot() {
   try { listenAddresses = p2pListenAddresses() } catch {}
 
   return { ready, peerId, startupError, listenAddresses }
+}
+
+function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: string[] }) {
+  const [status, setStatus] = useState<VolunteerStatus | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [address, setAddress] = useState('')
+  const routes = volunteerAddresses(listeners, peerId)
+  useEffect(() => {
+    function refresh() {
+      try { setStatus(volunteerStatus(peerId)) } catch { setStatus(null) }
+    }
+    refresh()
+    const timer = setInterval(refresh, 2000)
+    return () => clearInterval(timer)
+  }, [peerId])
+  function update(enabled: boolean) {
+    try {
+      setVolunteerRelay(peerId, enabled)
+      setStatus(volunteerStatus(peerId))
+      setAddress('')
+    } catch {
+      Alert.alert('Настройка не сохранена', 'Проверьте активный аккаунт и свободное место на устройстве.')
+    }
+  }
+  function toggle(on: boolean) {
+    if (!on) return update(false)
+    Alert.alert('Помогать другим участникам?',
+      'Телефон сможет передавать чужие зашифрованные данные через Wi-Fi и мобильную сеть. Это расходует трафик и заряд. Участникам сети будут видны IP и Peer ID этого аккаунта. Настройка сохранится после перезапуска. Пока узел работает, он помогает сети даже после переключения на другой аккаунт. При включении и выключении связь может ненадолго прерваться.',
+      [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: () => update(true) }])
+  }
+  const busy = status?.requested !== status?.enabled
+  return <>
+    <SettingsRow title="Помощь сети" icon="swap-horizontal" color="#28ae7a"
+      value={!status ? '…' : status.requested ? 'Вкл.' : 'Выкл.'} expanded={expanded}
+      onPress={() => { setAddress(''); setExpanded(v => !v) }} />
+    {expanded && <>
+      <SettingsSwitch title="Ретрансляция через этот телефон" icon="git-network" color="#239d87"
+        value={status?.requested ?? false} disabled={!status || busy} onChange={toggle} separator />
+      <View style={s.relayBody}>
+        <Text style={s.hint}>Помогает связаться людям без прямого соединения. До двух каналов одновременно, по 128 КиБ и 90 секунд на канал. Передача расходует заряд и мобильный трафик. Этот режим работает независимо от поиска по имени.</Text>
+        {!status ? <Text style={s.hint}>Ждём запуска узла…</Text> : busy ?
+          <Text style={s.hint}>Обновляем подключения…</Text> : status.enabled && <>
+          <Text style={s.rowValue}>Каналы сейчас {status.circuits} из 2 · Резервы {status.reservations} из 8</Text>
+          <Text style={s.hint}>Открыто каналов за сеанс {status.accepted}. Доступность из интернета зависит от сети. В фоне система может приостановить работу.</Text>
+          {routes.length > 0 && <Pressable onPress={() => setAddress(routes.includes(address) ? '' : routes[0])} accessibilityRole="button">
+            <Text style={s.connectLabel}>{routes.includes(address) ? 'Скрыть адрес' : 'Показать QR-код узла'}</Text>
+          </Pressable>}
+          {routes.includes(address) && <>
+            <Text style={s.hint}>Выберите адрес, доступный другому устройству. Передавайте его только тем, кому доверяете. Адрес может измениться при смене сети или перезапуске.</Text>
+            {routes.map(route => <Pressable key={route} onPress={() => setAddress(route)} accessibilityRole="radio"
+                accessibilityState={{ checked: address === route }}>
+              <Text style={[s.mono, address === route && { color: '#60a5fa' }]}>{route.split('/p2p/')[0]}</Text>
+            </Pressable>)}
+            <View style={{ alignSelf: 'center', padding: 14, backgroundColor: '#fff', borderRadius: 12 }}>
+              <QRCode value={address} size={192} />
+            </View>
+            <Text selectable style={s.mono}>{address}</Text>
+            <Pressable accessibilityRole="button" onPress={() => Share.share({ message: address }).catch(() => Alert.alert('Не удалось отправить адрес'))}>
+              <Text style={s.connectLabel}>Поделиться адресом</Text>
+            </Pressable>
+          </>}
+        </>}
+      </View>
+    </>}
+  </>
 }
 
 function EntryPoints({ peerId }: { peerId: string }) {
@@ -439,7 +519,11 @@ const s = StyleSheet.create({
   root:    { flex: 1, backgroundColor: '#000' },
   header:  { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingBottom: 16 },
   backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  title:   { color: '#fff', fontSize: 24, fontWeight: '700' },
+  title:   { flex: 1, color: '#fff', fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  status: { paddingHorizontal: 14, paddingTop: 6 },
+  caption: { marginTop: 8, marginHorizontal: 14 },
+  details: { gap: 18, padding: 12, paddingBottom: 18 },
+  relayBody: { paddingHorizontal: 14, paddingBottom: 16, gap: 10 },
 
   sectionTitle: { color: 'rgba(255,255,255,0.5)', fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
   card:    { backgroundColor: '#111114', borderRadius: 14, padding: 14, gap: 12 },
@@ -448,8 +532,8 @@ const s = StyleSheet.create({
   dot:       { width: 10, height: 10, borderRadius: 5 },
   rowValue:  { color: '#fff', fontSize: 16 },
   fieldLabel:{ color: 'rgba(255,255,255,0.45)', fontSize: 12 },
-  mono:      { color: '#fff', fontSize: 12, fontFamily: 'Menlo' },
+  mono:      { color: '#fff', fontSize: 12, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }) },
   addressInput: { padding: 10, borderRadius: 8, backgroundColor: '#27272a', color: '#fff', fontSize: 16 },
   connectLabel: { color: '#60a5fa', fontSize: 16, paddingVertical: 6 },
-  hint:      { color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 18 },
+  hint:      { color: '#a6a6ac', fontSize: 13, lineHeight: 18 },
 })

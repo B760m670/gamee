@@ -76,7 +76,7 @@ export default function UsernameScreen() {
         }
       } catch {
         if (checkToken.current !== token) return
-        setCheck({ kind: 'error', message: 'Не удалось проверить — проверь соединение и попробуй ещё раз' })
+        setCheck({ kind: 'error', message: 'Не удалось проверить имя. Попробуйте позже.' })
       }
     }, 500)
 
@@ -137,9 +137,7 @@ export default function UsernameScreen() {
         {editing ? (
           <>
             <Text style={s.subtitle}>
-              По имени тебя можно найти после подтверждения заявки и синхронизации реестра.
-              Узлы в разных сетях могут временно видеть разных владельцев одного имени.
-              Перед первым сообщением сверьте отпечатки аккаунтов.
+              Имя будет видно всем. Поиск обновляется не сразу. Перед первым сообщением сверьте идентификаторы с собеседником.
             </Text>
 
             <View style={s.inputRow}>
@@ -147,7 +145,7 @@ export default function UsernameScreen() {
               <TextInput
                 style={s.input}
                 value={text}
-                onChangeText={(t) => setText(t.replace(/\s/g, ''))}
+                onChangeText={(t) => setText(t.replace(/\s/g, '').replace(/^@/, ''))}
                 placeholder="username"
                 placeholderTextColor="#3f3f46"
                 autoCapitalize="none"
@@ -160,7 +158,7 @@ export default function UsernameScreen() {
             </View>
 
             {resubmit ? (
-              <Text style={s.statusHint}>Имя сохранено в профиле, но отсутствует в текущей цепочке. Нажми «Повторить», чтобы снова отправить заявку на это имя.</Text>
+              <Text style={s.statusHint}>Это имя пока не подтверждено. Нажмите «Повторить», чтобы отправить заявку снова.</Text>
             ) : <CheckStatusLine status={check} />}
 
             {savedUsername ? (
@@ -183,11 +181,11 @@ export default function UsernameScreen() {
 function CheckStatusLine({ status }: { status: CheckStatus }) {
   switch (status.kind) {
     case 'checking':
-      return <Text style={s.statusHint}>Проверяем в локальном состоянии сети…</Text>
+      return <Text style={s.statusHint}>Проверяем имя…</Text>
     case 'available':
-      return <Text style={s.statusOk}>Имя свободно в локальном реестре</Text>
+      return <Text style={s.statusOk}>Похоже, имя свободно</Text>
     case 'mine':
-      return <Text style={s.statusOk}>Уже закреплено за тобой</Text>
+      return <Text style={s.statusOk}>Это ваше имя</Text>
     case 'taken':
       return <Text style={s.statusErr}>Занято другим аккаунтом</Text>
     case 'invalid':
@@ -214,22 +212,22 @@ function SubmitProgress({
       {status.kind === 'submitting' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>Передаём заявку вашему узлу…</Text>
+          <Text style={s.progressHint}>Отправляем заявку…</Text>
         </>
       ) : status.kind === 'pending' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>Узел принял заявку. Ждём блок с вашим именем. Для создания блоков оставьте SpiritChat открытым на зарядке. Можно закрыть этот экран, заявка сохранена.</Text>
+          <Text style={s.progressHint}>Заявка сохранена. Экран можно закрыть. Для подтверждения оставьте приложение открытым на зарядке.</Text>
         </>
       ) : status.kind === 'confirming' ? (
         <>
           <ActivityIndicator color="#71717a" style={s.progressSpinner} />
-          <Text style={s.progressHint}>{`Имя появилось в вашем реестре. Подтверждений ${status.depth} из ${LEDGER_CONFIRMATION_DEPTH}. Можно закрыть этот экран.`}</Text>
+          <Text style={s.progressHint}>{`Получено подтверждений ${status.depth} из ${LEDGER_CONFIRMATION_DEPTH}. Можно закрыть этот экран.`}</Text>
         </>
       ) : status.kind === 'confirmed' ? (
         <>
           <Ionicons name="checkmark-circle" size={40} color="#4ade80" style={s.progressSpinner} />
-          <Text style={s.progressOk}>Имя подтверждено в текущей цепочке. Для поиска с другого устройства нужна синхронизация.</Text>
+          <Text style={s.progressOk}>Имя подтверждено на этом устройстве. У других оно может появиться позже.</Text>
           <Pressable style={({ pressed }) => [s.doneBtn, pressed && s.doneBtnPressed]} onPress={onDone}>
             <Text style={s.doneText}>Готово</Text>
           </Pressable>
@@ -275,7 +273,7 @@ const s = StyleSheet.create({
   input: { flex: 1, color: '#fff', fontSize: 17, paddingVertical: 0 },
 
   statusOk:   { color: '#4ade80', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
-  statusHint: { color: '#71717a', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
+  statusHint: { color: '#a0a0a7', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
   statusErr: { color: '#f87171', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
 
   clearBtn:        { marginTop: 28, alignItems: 'center', paddingVertical: 12 },

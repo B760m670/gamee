@@ -193,12 +193,22 @@ jobs:
           api-level: 35
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
+          # Exercise ordinary motion on the messaging path and reduced motion on startup.
+          disable-animations: ${{ matrix.scenario == 'smoke' }}
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: python3 tests/android/${{ matrix.scenario }}.py
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('apps/mobile/ios/android-chats.png') != ''
         with:
           name: android-chats
-          path: apps/mobile/ios/android-chats.png
+          path: |
+            apps/mobile/ios/android-chats.png
+            apps/mobile/ios/android-settings.png
+            apps/mobile/ios/android-network.png
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: success() && matrix.scenario == 'pair'
+        with:
+          name: android-dialog
+          path: apps/mobile/ios/android-dialog.png
           retention-days: 3

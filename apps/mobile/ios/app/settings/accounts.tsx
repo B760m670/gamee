@@ -103,7 +103,7 @@ export default function AccountsScreen() {
       >
         <Text style={s.title}>Аккаунты</Text>
         <Text style={s.subtitle}>
-          До {MAX_ACCOUNTS} аккаунтов на этом устройстве одновременно — переключение мгновенное, фраза восстановления не нужна. Она нужна только чтобы добавить аккаунт, которого ещё нет на этом устройстве.
+          Можно добавить до {MAX_ACCOUNTS} аккаунтов. Для переключения нажмите на нужный аккаунт.
         </Text>
 
         <View style={s.group}>
@@ -148,7 +148,7 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
 
   title:    { color: '#fff', fontSize: 26, fontWeight: '700', marginBottom: 10 },
-  subtitle: { color: '#71717a', fontSize: 14, lineHeight: 20, marginBottom: 24 },
+  subtitle: { color: '#a0a0a7', fontSize: 14, lineHeight: 20, marginBottom: 24 },
 
   group: { backgroundColor: '#111114', borderRadius: 16, overflow: 'hidden' },
   row:   { flexDirection: 'row', alignItems: 'center' },

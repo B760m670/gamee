@@ -61,7 +61,7 @@ export function useUsernameSearch(query: string) {
         setAnswer({ ...scope, results, error: null })
       } catch {
         if (!cancelled) setAnswer(prev => prev?.account === fingerprint && prev.name === normalized && prev.results.length
-          ? prev : { ...scope, results: [], error: 'Не удалось проверить локальный реестр имён' })
+          ? prev : { ...scope, results: [], error: 'Не удалось проверить имя. Попробуйте позже.' })
       } finally {
         busy = false
         if (!cancelled && queued) schedule()

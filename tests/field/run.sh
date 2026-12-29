@@ -5,9 +5,9 @@ set -euo pipefail
 : "${CARGO_TARGET_DIR:?Set an absolute path to the cargo target directory}"
 bin="$CARGO_TARGET_DIR/release"
 mode=${1:-tcp}
-test -x "$bin/spirit-node"
+if [[ $mode != volunteer ]]; then test -x "$bin/spirit-node"; fi
 case "$mode" in
-  tcp) test -x "$bin/examples/field" ;;
+  tcp|volunteer) test -x "$bin/examples/field" ;;
   wss) test -x "$bin/field-wss" ;;
   *) exit 2 ;;
 esac
@@ -95,10 +95,19 @@ if [[ $mode == wss ]]; then
   tls=(--wss-bind 0.0.0.0:443 --wss-cert "$work/chain.pem" --wss-key "$work/key.pem")
 fi
 
-run_in_namespace "$r" "$bin/spirit-node" --no-mdns --no-release-seeds --port 41417 "${tls[@]}" --data-dir "$work/node" >"$work/node.log" 2>&1 &
-operator=$!
-await_log "$work/node.log" 'standing relay up' "$operator"
-peer=$(sed -n 's/.*standing relay up .*peer id //p' "$work/node.log")
+port=41417
+if [[ $mode == volunteer ]]; then
+  run_in_namespace "$r" "$bin/examples/field" volunteer >"$work/node.log" 2>&1 &
+  operator=$!
+  await_log "$work/node.log" '^CLIENT ' "$operator"
+  read -r _ peer port < <(grep '^CLIENT ' "$work/node.log")
+  [[ $port =~ ^[0-9]{1,5}$ ]]
+else
+  run_in_namespace "$r" "$bin/spirit-node" --no-mdns --no-release-seeds --port "$port" "${tls[@]}" --data-dir "$work/node" >"$work/node.log" 2>&1 &
+  operator=$!
+  await_log "$work/node.log" 'standing relay up' "$operator"
+  peer=$(sed -n 's/.*standing relay up .*peer id //p' "$work/node.log")
+fi
 [[ $peer =~ ^12D3Koo[1-9A-HJ-NP-Za-km-z]{45}$ ]]
 run_client() {
   local ns=$1 role=$2 ip=$3
@@ -106,7 +115,7 @@ run_client() {
     run_in_namespace "$ns" env FIELD_ROLE="$role" FIELD_ENDPOINT="/ip4/$ip/tcp/443/wss/p2p/$peer" \
       FIELD_CA="$work/test-root.der" "$bin/field-wss" --nocapture --ignored --exact node::field::wss_client
   else
-    run_in_namespace "$ns" "$bin/examples/field" "$role" "/ip4/$ip/tcp/41417/p2p/$peer"
+    run_in_namespace "$ns" "$bin/examples/field" "$role" "/ip4/$ip/tcp/$port/p2p/$peer"
   fi
 }
 run_client "$b" recipient 10.72.2.1 >"$work/recipient.log" 2>&1 &
@@ -125,5 +134,8 @@ if [[ $mode == wss ]]; then
   for role in sender recipient; do
     grep -q 'Verified WSS/443' "$work/$role.log"
   done
+fi
+if [[ $mode == volunteer ]]; then
+  grep -q '^Volunteer carried circuit' "$work/node.log"
 fi
 echo "Verified independent first contact with no direct route ($mode)"

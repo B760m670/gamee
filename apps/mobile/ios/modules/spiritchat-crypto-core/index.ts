@@ -140,6 +140,8 @@ const NativeCryptoCore = requireNativeModule<
     p2pIsReady(): boolean
     p2pLastStartupErrorDescription(): string | null
     p2pListenAddresses(): string[]
+    p2pVolunteerStatus(peerId: string): VolunteerStatus
+    p2pSetVolunteerRelay(peerId: string, enabled: boolean): void
     p2pBootstrapPeers(peerId: string): string[]
     p2pSetBootstrapPeers(peerId: string, addresses: string[]): void
     p2pSetPublicDirectory(peerId: string, text: string): number
@@ -375,6 +377,22 @@ export function p2pListenAddresses(): string[] {
 
 export function internetEnabled(): boolean {
   try { return NativeCryptoCore.p2pInternetEnabled() } catch { return false }
+}
+
+export type VolunteerStatus = {
+  requested: boolean
+  enabled: boolean
+  reservations: number
+  circuits: number
+  accepted: number
+}
+
+export function volunteerStatus(peerId: string): VolunteerStatus {
+  return NativeCryptoCore.p2pVolunteerStatus(peerId)
+}
+
+export function setVolunteerRelay(peerId: string, enabled: boolean) {
+  NativeCryptoCore.p2pSetVolunteerRelay(peerId, enabled)
 }
 
 export function bootstrapPeers(peerId: string): string[] {

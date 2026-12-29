@@ -1,0 +1,94 @@
+name: Compare SpiritChat message frames
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/spirit-independent-network]
+    paths: ['.github/workflows/chat-frames.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+# Compare the two latest successful Android previews. Keep each comparison
+# on the same virtual device and reverse the order on a second runner to
+# separate the cost of the first launch from that of the APK itself.
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ['previous current', 'current previous']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify two previews of this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+            -f event=push -f status=success -f branch="$GITHUB_REF_NAME" -F per_page=100 |
+            jq -r --arg repo "$GITHUB_REPOSITORY" '
+              [.workflow_runs[] | select(.path == ".github/workflows/android-preview.yml"
+                and .head_repository.full_name == $repo)] | sort_by(.run_number) | reverse |
+                .[0:2][] | [.id, .head_sha] | @tsv' > previews.tsv
+          test "$(wc -l < previews.tsv)" -eq 2
+          for build in current previous; do
+            read -r run sha
+            echo "$build $sha ($run)"
+            gh run download "$run" -n SpiritChat-Android -D "$RUNNER_TEMP/$build" </dev/null
+            (cd "$RUNNER_TEMP/$build" && sha256sum --check SHA256SUMS)
+          done < previews.tsv
+      - name: Prepare the disposable device
+        run: |
+          python3 -m pip install zxing-cpp Pillow
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cat > "$RUNNER_TEMP/compare.sh" <<'SCRIPT'
+          set -euo pipefail
+          for build in $ORDER; do
+            echo "Testing $build"
+            cp "$RUNNER_TEMP/$build/SpiritChat.apk" apps/mobile/ios/SpiritChat.apk
+            python3 tests/android/pair.py | tee "$RUNNER_TEMP/$build.log"
+          done
+          SCRIPT
+      - name: Repeat the same two-account scenario with motion enabled
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ORDER: ${{ matrix.order }}
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: bash "$RUNNER_TEMP/compare.sh"
+      - name: Summarize frame times
+        env:
+          ORDER: ${{ matrix.order }}
+        run: |
+          {
+            echo '### Android API 35 · Compose and send · SwiftShader'
+            echo
+            echo '| APK | Revision | Frames | Janky | Median | p90 |'
+            echo '| --- | --- | --- | --- | --- | --- |'
+            for build in $ORDER; do
+              if [ "$build" = current ]; then row=1; else row=2; fi
+              sha=$(sed -n "${row}p" previews.tsv | cut -f2 | cut -c1-7)
+              awk -v apk="$build" -v rev="$sha" -F ': ' '
+                /^Compose and send \| Total frames rendered:/ { total=$2 }
+                /^Compose and send \| Janky frames:/ { late=$2 }
+                /^Compose and send \| 50th percentile:/ { median=$2 }
+                /^Compose and send \| 90th percentile:/ { p90=$2 }
+                END {
+                  if (!total || !median || !p90) exit 1
+                  print "| " apk " | " rev " | " total " | " late " | " median " | " p90 " |"
+                }' "$RUNNER_TEMP/$build.log"
+            done
+            echo
+            echo 'Short sample on software graphics. Includes keyboard opening, typing and sending.'
+          } >> "$GITHUB_STEP_SUMMARY"

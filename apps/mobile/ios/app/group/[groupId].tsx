@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Alert, View, Text, FlatList, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
+import { Alert, View, Text, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { GlassView } from '../../components/GlassView'
 import { useRouter, useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { MessageBubble } from '../../components/MessageBubble'
+import { MessageList } from '../../components/MessageList'
 import { ChatInputBar } from '../../components/ChatInputBar'
 import { useMediaAttach } from '../../hooks/useMediaAttach'
 import { useGroupStore, type GroupMessage } from '../../store/groups'
 
 const BTN_H = 44
+const EMPTY_MESSAGES: GroupMessage[] = []
 
 export default function GroupChatScreen() {
   const insets = useSafeAreaInsets()
@@ -21,7 +22,7 @@ export default function GroupChatScreen() {
   const sendMessage = useGroupStore(s => s.sendMessage)
   const sendVoice = useGroupStore(s => s.sendVoice)
   const sendMedia = useGroupStore(s => s.sendMedia)
-  const messages = useGroupStore(s => s.messages[groupId] ?? [])
+  const messages = useGroupStore(s => s.messages[groupId] ?? EMPTY_MESSAGES)
 
   const [ready, setReady] = useState(false)
 
@@ -60,22 +61,7 @@ export default function GroupChatScreen() {
         <View style={s.headerRight} />
       </View>
 
-      <FlatList
-        data={[...messages].reverse()}
-        inverted
-        keyExtractor={(m: GroupMessage) => m.localId}
-        renderItem={({ item }: { item: GroupMessage }) => <MessageBubble msg={item} />}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingVertical: 10 }}
-        ListEmptyComponent={
-          ready ? (
-            <View style={s.emptyChat}>
-              <Text style={s.emptyText}>Нет сообщений. Напишите первым!</Text>
-            </View>
-          ) : null
-        }
-      />
+      <MessageList key={groupId} messages={messages} ready={ready} />
 
       <View style={{ paddingBottom: insets.bottom + 6 }}>
         <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />
@@ -102,6 +88,4 @@ const s = StyleSheet.create({
   headerSubtitle: { color: '#71717a', fontSize: 12, marginTop: 1 },
   headerRight:    { width: BTN_H },
 
-  emptyChat: { transform: [{ scaleY: -1 }], alignItems: 'center', paddingTop: 60 },
-  emptyText: { color: '#52525b', fontSize: 15 },
 })

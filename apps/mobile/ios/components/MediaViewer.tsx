@@ -107,7 +107,7 @@ export function MediaViewer({ media, onClose }: { media: ChatMedia, onClose: () 
   const { save, saving, notice } = useSave(media)
   const canSaveToGallery = Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 29)
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose() }}>
+    <Modal backdropColor="#000000" visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose() }}>
       <GestureHandlerRootView style={[s.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }]}>
         <View style={s.header}>
           <Text style={s.title}>{video ? 'Видео' : 'Фото'}</Text>

@@ -23,6 +23,9 @@ public class NetworkProbe extends Instrumentation {
         if (node == null) return;
         String text = node.getText() + " " + node.getContentDescription();
         if (text.contains("Обнаружение через интернет")) out.putString("discovery", "yes");
+        if (text.contains("Ретрансляция через этот телефон") && node.isCheckable()) {
+            out.putString("volunteer", node.isChecked() ? "on" : "off");
+        }
         if (text.contains("запущен") && !text.contains("не запущен")) out.putString("running", "yes");
         // "Соединения" below the local identity can contain dozens of
         // remote Peer IDs, and the set of connections changes on relaunch.

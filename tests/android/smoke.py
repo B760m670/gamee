@@ -58,21 +58,38 @@ def find(label, tap=False, scroll=False):
 
 def network():
     find('Настройки', tap=True)
+    find('Аккаунты', scroll=True)
+    find('Конфиденциальность', scroll=True)
+    (ROOT / 'android-settings.png').write_bytes(adb('exec-out', 'screencap', '-p'))
     find('Обновления', tap=True, scroll=True)
     find('Версия на устройстве')
     find('Автопроверка')
     find('Закрыть', tap=True)
     find('Сеть', tap=True, scroll=True)
-    time.sleep(2)
+    overview = find('Диагностика', scroll=True)
+    visible = ET.tostring(overview, encoding='unicode')
+    if any(label in visible for label in ('Peer ID', 'Высота цепочки', 'Слушает (', 'Ретрансляция через этот телефон')):
+        raise RuntimeError('Network details unexpectedly visible before opening the section')
+    (ROOT / 'android-network.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+    print('Network overview hides diagnostics and relay controls by default', flush=True)
+    find('Помощь сети', tap=True, scroll=True)
+    find('Ретрансляция через этот телефон', scroll=True)
+    find('Диагностика', tap=True, scroll=True)
+    time.sleep(1)
     seen = set()
-    for _ in range(5):
+    for _ in range(7):
         snapshot = adb('shell', 'am', 'instrument', '-w', PROBE + '/.NetworkProbe').decode()
         for field in ('discovery', 'running'):
             if field + '=yes' in snapshot and field not in seen:
                 print('Observed', field, flush=True)
                 seen.add(field)
+        if 'volunteer=on' in snapshot:
+            raise RuntimeError('New account enabled relay without consent')
+        if 'volunteer=off' in snapshot and 'volunteer' not in seen:
+            print('Observed opt-in relay switch, off by default', flush=True)
+            seen.add('volunteer')
         peer = re.search(r'peer=(12D3Koo[1-9A-HJ-NP-Za-km-z]{45})', snapshot)
-        if peer and len(seen) == 2:
+        if peer and len(seen) == 3:
             count = re.search(r'ids=(\d+)', snapshot)
             print('Observed the local Peer ID among', count[1] if count else '?', 'visible IDs', flush=True)
             return peer[1]
@@ -80,7 +97,7 @@ def network():
             raise RuntimeError('Test instrumentation did not run')
         adb('shell', 'input', 'swipe', 500, 1400, 500, 650, 400)
         time.sleep(1)
-    raise RuntimeError('Could not confirm discovery, running node and Peer ID')
+    raise RuntimeError('Could not confirm discovery, disabled volunteer switch, running node and Peer ID')
 
 
 if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1' or adb('shell', 'pm', 'list', 'packages', APP).strip():
@@ -99,7 +116,7 @@ try:
     find('Мой QR-код и сканер')
     (ROOT / 'android-chats.png').write_bytes(adb('exec-out', 'screencap', '-p'))
     find('Мой QR-код и сканер', tap=True)
-    find('В коде только ключ контакта')
+    find('Этот код добавляет контакт')
     find('Сканировать')
     find('Закрыть', tap=True)
     peer = network()

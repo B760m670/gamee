@@ -10,6 +10,7 @@
     "orientation": "portrait",
     "scheme": ["mysocialapp", "spiritchat"],
     "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
     "icon": "./assets/icon.png",
     "splash": {
       "backgroundColor": "#000000"
@@ -38,6 +39,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-system-ui",
       [
         "expo-build-properties",
         {
