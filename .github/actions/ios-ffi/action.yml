@@ -1,0 +1,53 @@
+name: SpiritChat iPhone bindings
+description: Restore or build an arm64 device XCFramework and the corresponding Swift bindings
+inputs:
+  deployment:
+    description: Minimum supported iOS version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-ios
+    - id: key
+      shell: bash
+      working-directory: .
+      run: |
+        echo "sources=$(python3 scripts/ci/ffi_key.py ios)" >> "$GITHUB_OUTPUT"
+        echo "tools=$({ xcodebuild -version; xcrun --sdk iphoneos --show-sdk-build-version; rustc -Vv; } | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      id: ffi
+      with:
+        path: |
+          apps/mobile/ios/modules/spiritchat-crypto-core/ios/SpiritchatCryptoCoreFFI.xcframework
+          apps/mobile/ios/modules/spiritchat-crypto-core/ios/spiritchat_crypto_core_ffi.swift
+        key: iphone-ffi-v1-${{ runner.arch }}-${{ inputs.deployment }}-${{ steps.key.outputs.tools }}-${{ steps.key.outputs.sources }}
+    - name: Compile for iPhone and generate Swift from the same device library
+      if: steps.ffi.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: packages/crypto-core-ffi
+      env:
+        IPHONEOS_DEPLOYMENT_TARGET: ${{ inputs.deployment }}
+      run: |
+        cargo build --locked --release --lib --target aarch64-apple-ios
+        cargo build --locked --bin uniffi-bindgen
+        lib=target/aarch64-apple-ios/release/libspiritchat_crypto_core_ffi
+        module=../../apps/mobile/ios/modules/spiritchat-crypto-core/ios
+        temp=$(mktemp -d)
+        ./target/debug/uniffi-bindgen generate --library "$lib.dylib" --language swift --out-dir "$temp" --no-format
+        cp "$temp/spiritchat_crypto_core_ffi.swift" "$module/"
+        mkdir "$temp/headers"
+        cp "$temp/spiritchat_crypto_core_ffiFFI.h" "$temp/headers/"
+        cp "$temp/spiritchat_crypto_core_ffiFFI.modulemap" "$temp/headers/module.modulemap"
+        xcodebuild -create-xcframework -library "$lib.a" -headers "$temp/headers" -output "$module/SpiritchatCryptoCoreFFI.xcframework"
+    - name: Verify device slice and bindings on both cache paths
+      shell: bash
+      working-directory: apps/mobile/ios/modules/spiritchat-crypto-core/ios
+      run: |
+        test -s spiritchat_crypto_core_ffi.swift
+        cd SpiritchatCryptoCoreFFI.xcframework
+        plutil -lint Info.plist
+        test -s ios-arm64/Headers/module.modulemap
+        test -s ios-arm64/Headers/spiritchat_crypto_core_ffiFFI.h
+        lipo ios-arm64/libspiritchat_crypto_core_ffi.a -verify_arch arm64
