@@ -11,7 +11,7 @@ phone=$(xcrun simctl create SpiritHome com.apple.CoreSimulator.SimDeviceType.iPh
 trap 'xcrun simctl delete "$phone" || true' EXIT
 xcrun simctl boot "$phone"
 cd apps/mobile/ios/modules/spirit-ui/ios
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library \
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -whole-module-optimization \
   -target "$(uname -m)-apple-ios16.4-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   Home*.swift SpiritHome.swift Chat*.swift "$OLDPWD/tests/ios/"*Smoke.swift -o "$app/HomeSmoke"
 cat > "$app/Info.plist" <<PLIST

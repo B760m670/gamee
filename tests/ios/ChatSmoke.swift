@@ -86,6 +86,17 @@ extension SmokeScene {
     rows.append(ChatRow(id: "mine", text: "Ответ", time: "09:16", outgoing: true, status: "queued"))
     render()
     precondition(table.indexPathsForVisibleRows?.last?.row == 81 && chat.jump.isHidden)
+    // A window containing older messages must page forwards near its end
+    // and jump straight back to the real tail on an explicit button tap.
+    table.contentOffset.y = 280
+    chat.render(rows, ready: true, more: false, newer: true, playing: "", allowDelete: true)
+    table.contentOffset.y = table.contentSize.height - table.bounds.height
+    precondition(actions.last == "newer/mine")
+    chat.jump.sendActions(for: .touchUpInside)
+    precondition(actions.last == "latest/mine")
+    rows.append(ChatRow(id: "last", text: "Последнее", time: "09:17"))
+    render()
+    precondition(chat.jump.isHidden && table.indexPathsForVisibleRows?.last?.row == 82)
     rows = []
     render()
     precondition(table.numberOfRows(inSection: 0) == 0)

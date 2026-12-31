@@ -12,6 +12,7 @@ final class ChatComposer: UIView, UITextViewDelegate {
   private var lastHeight: CGFloat = 0
   private var lastWidth: CGFloat = 0
   private var sending = false
+  private var primarySymbol = ""
   private var holding = false
   private var cancelled = false
   private var started: TimeInterval?
@@ -64,11 +65,11 @@ final class ChatComposer: UIView, UITextViewDelegate {
     attach.setImage(UIImage(systemName: "plus.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 27)), for: .normal)
     attach.tintColor = .secondaryLabel
     attach.accessibilityLabel = "Прикрепить фото или видео"
-    attach.addTarget(self, action: #selector(choose), for: .touchUpInside)
+    attach.addTarget(self, action: #selector(chooseChatMedia), for: .touchUpInside)
     primary.layer.cornerRadius = 22
     primary.tintColor = .white
     primary.addTarget(self, action: #selector(beginHold), for: .touchDown)
-    primary.addTarget(self, action: #selector(drag(_:event:)), for: [.touchDragInside, .touchDragOutside])
+    primary.addTarget(self, action: #selector(dragVoiceButton(_:event:)), for: [.touchDragInside, .touchDragOutside])
     primary.addTarget(self, action: #selector(releaseInside), for: .touchUpInside)
     primary.addTarget(self, action: #selector(cancelHold), for: [.touchCancel, .touchUpOutside])
     for view in [attach, field, primary] { addSubview(view) }
@@ -141,8 +142,9 @@ final class ChatComposer: UIView, UITextViewDelegate {
     primary.isEnabled = sending || canRecord
     primary.accessibilityLabel = sending ? "Отправить сообщение" : "Голосовое сообщение"
     primary.accessibilityHint = sending ? nil : "Удерживайте для записи, отпустите для отправки. Сдвиньте влево для отмены."
-    if wasSending == sending && primary.currentImage != nil && !isRecording && primary.backgroundColor != .systemRed { return }
     let symbol = sending ? "arrow.up" : (isRecording ? "mic.fill" : "mic")
+    guard symbol != primarySymbol else { return }
+    primarySymbol = symbol
     let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
     primary.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
     primary.backgroundColor = sending ? .systemBlue : (isRecording ? .systemRed : .systemGray4)
@@ -152,7 +154,7 @@ final class ChatComposer: UIView, UITextViewDelegate {
     }
   }
 
-  @objc private func choose() { if attach.isEnabled { action?("attach", "") } }
+  @objc private func chooseChatMedia() { if attach.isEnabled { action?("attach", "") } }
 
   @objc private func beginHold() {
     guard canRecord, !sending, !holding, !isRecording else { return }
@@ -162,7 +164,7 @@ final class ChatComposer: UIView, UITextViewDelegate {
     action?("start", "")
   }
 
-  @objc private func drag(_ sender: UIButton, event: UIEvent) {
+  @objc private func dragVoiceButton(_ sender: UIButton, event: UIEvent) {
     if holding, let touch = event.allTouches?.first, touch.location(in: sender).x < -38 {
       cancelled = true
       cancelHold()

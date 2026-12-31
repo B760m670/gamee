@@ -100,14 +100,15 @@ final class ChatBubble: UITableViewCell {
     save.tintColor = .white
     save.setImage(UIImage(systemName: "square.and.arrow.down"), for: .normal)
     save.accessibilityLabel = "Сохранить в Файлы"
-    save.addTarget(self, action: #selector(export), for: .touchUpInside)
+    save.addTarget(self, action: #selector(saveChatAttachment), for: .touchUpInside)
     stamp.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     stamp.semanticContentAttribute = .forceRightToLeft
     stamp.layer.cornerRadius = 10
-    stamp.addTarget(self, action: #selector(status), for: .touchUpInside)
+    stamp.addTarget(self, action: #selector(showMessageStatus), for: .touchUpInside)
     for view in [body, preview, control, save, stamp] { bubble.addSubview(view) }
     bubble.addInteraction(UIContextMenuInteraction(delegate: self))
-    let tap = UITapGestureRecognizer(target: self, action: #selector(open(_:)))
+    let tap = UITapGestureRecognizer(target: self, action: #selector(openChatItem(_:)))
+    tap.cancelsTouchesInView = false
     bubble.addGestureRecognizer(tap)
   }
 
@@ -142,7 +143,8 @@ final class ChatBubble: UITableViewCell {
     let w = ceil(dateBadge.intrinsicContentSize.width) + 24
     dateBadge.frame = CGRect(x: (contentView.bounds.width - w) / 2, y: 6, width: w, height: 26)
     dateBadge.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
-    bubble.frame = layout.bubble
+    bubble.bounds.size = layout.bubble.size
+    bubble.center = CGPoint(x: layout.bubble.midX, y: layout.bubble.midY)
     bubble.backgroundColor = item.outgoing ? UIColor(red: 0.13, green: 0.43, blue: 0.9, alpha: 1) : .secondarySystemGroupedBackground
     let corners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
     bubble.layer.maskedCorners = layout.tail ? corners.subtracting(item.outgoing ? .layerMaxXMaxYCorner : .layerMinXMaxYCorner) : corners
@@ -181,14 +183,14 @@ final class ChatBubble: UITableViewCell {
     body.accessibilityTraits = (item.visual || item.audio || item.outgoing) ? .button : .staticText
   }
 
-  @objc private func status() { if let row, row.outgoing { action?("status", row.id) } }
-  @objc private func export() { if let row, row.exportable { action?("save", row.id) } }
-  @objc private func open(_ gesture: UITapGestureRecognizer) {
+  @objc private func showMessageStatus() { if let row, row.outgoing { action?("status", row.id) } }
+  @objc private func saveChatAttachment() { if let row, row.exportable { action?("save", row.id) } }
+  @objc private func openChatItem(_ gesture: UITapGestureRecognizer) {
     let point = gesture.location(in: bubble)
     if (!save.isHidden && save.frame.contains(point)) || (stamp.isUserInteractionEnabled && stamp.frame.contains(point)) { return }
     guard let row else { return }
     if row.visual || row.audio { action?("open", row.id) }
-    else { status() }
+    else { showMessageStatus() }
   }
 }
 

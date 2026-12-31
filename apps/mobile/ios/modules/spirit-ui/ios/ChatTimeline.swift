@@ -12,6 +12,9 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
   private var ready = false
   private var updating = false
   private var more = false
+  private var newer = false
+  private var jumpPending = false
+  private var requestedAfter: String?
   private var requestedBefore: String?
   private var playing = ""
   private var allowDelete = false
@@ -46,7 +49,7 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     jump.layer.borderWidth = 0.5
     jump.setImage(UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
     jump.accessibilityLabel = "К последнему сообщению"
-    jump.addTarget(self, action: #selector(scrollDown), for: .touchUpInside)
+    jump.addTarget(self, action: #selector(showLatestMessage), for: .touchUpInside)
     jump.isHidden = true
     for v in [table, empty, jump] { addSubview(v) }
   }
@@ -63,8 +66,8 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     let previous: CGFloat
   }
 
-  private func anchor() -> Anchor? {
-    guard table.bounds.height > 0, bottom - table.contentOffset.y > 28,
+  private func anchor(evenAtBottom: Bool = false) -> Anchor? {
+    guard table.bounds.height > 0, evenAtBottom || bottom - table.contentOffset.y > 28,
           let path = table.indexPathsForVisibleRows?.first, rows.indices.contains(path.row) else { return nil }
     return Anchor(id: rows[path.row].id, offset: table.rectForRow(at: path).minY - table.contentOffset.y,
                   previous: table.contentOffset.y)
@@ -124,9 +127,15 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     table.reloadData()
   }
 
-  func render(_ items: [ChatRow], ready: Bool, more: Bool, playing: String, allowDelete: Bool) {
+  func render(_ items: [ChatRow], ready: Bool, more: Bool, newer: Bool = false, playing: String, allowDelete: Bool) {
     let wasReady = self.ready
     self.ready = ready
+    let paging = self.newer || newer
+    let jumpToEnd = !newer && (jumpPending ||
+      (self.newer && !items.contains { $0.id == rows.last?.id }))
+    if !newer { jumpPending = false }
+    if items.last?.id != rows.last?.id || !newer { requestedAfter = nil }
+    self.newer = newer
     self.more = more
     self.playing = playing
     self.allowDelete = allowDelete
@@ -146,13 +155,14 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
       return
     }
 
-    let appended = wasReady && ready && (rows.isEmpty ||
+    let appended = !paging && wasReady && ready && (rows.isEmpty ||
       (items.last?.id != rows.last?.id && items.contains { $0.id == rows.last?.id }))
-    let position = appended && items.last?.outgoing == true ? nil : anchor()
+    let latest = jumpToEnd || (appended && items.last?.outgoing == true)
+    let position = latest ? nil : anchor(evenAtBottom: paging)
     updating = true
     let simpleAppend = items.count == rows.count + 1 && items.dropLast().elementsEqual(rows)
     rows = items
-    if simpleAppend && table.bounds.width > 0 {
+    if simpleAppend && items.count > 1 && table.window != nil && table.bounds.width > 0 {
       // Only the former tail can change shape. Inserting a row avoids
       // decoding or laying out older bubbles again on each send.
       let end = rows.count - 1
@@ -173,7 +183,12 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     }
   }
 
-  @objc private func scrollDown() {
+  @objc private func showLatestMessage() {
+    if newer, let id = rows.last?.id {
+      jumpPending = true
+      action?("latest", id)
+      return
+    }
     table.setContentOffset(CGPoint(x: 0, y: bottom), animated: !UIAccessibility.isReduceMotionEnabled)
   }
 
@@ -181,7 +196,13 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
 
   private func updateScrollControls() {
     guard !updating, table.bounds.height > 0 else { return }
-    jump.isHidden = bottom - table.contentOffset.y < 90
+    jump.isHidden = !newer && bottom - table.contentOffset.y < 90
+    if ready, newer, bottom - table.contentOffset.y < 200, let last = rows.last?.id,
+       requestedAfter != last {
+      requestedAfter = last
+      action?("newer", last)
+      return
+    }
     guard ready, more, table.contentOffset.y + table.contentInset.top < 200,
           let first = rows.first?.id, requestedBefore != first else { return }
     requestedBefore = first
