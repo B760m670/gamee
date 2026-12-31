@@ -1,7 +1,7 @@
 import UIKit
 
 enum HomePage: String {
-  case contacts, calls, messages, settings
+  case contacts, calls, messages, settings, requests
 
   var title: String {
     switch self {
@@ -9,6 +9,7 @@ enum HomePage: String {
     case .calls: return "Звонки"
     case .messages: return "Чаты"
     case .settings: return "Настройки"
+    case .requests: return "Запросы"
     }
   }
 }
@@ -26,10 +27,12 @@ final class SpiritHome: UIView, UITextFieldDelegate {
   private let empty = UIStackView()
   private var previousRows: [HomeRow]?
   private var resetToken = 0
+  private var renderedQuery = ""
+  private var inboxOffset: CGFloat = 0
 
   init(page: HomePage) {
     self.page = page
-    feed = page == .contacts || page == .messages ? HomeFeed() : nil
+    feed = page == .contacts || page == .messages || page == .requests ? HomeFeed() : nil
     settings = page == .settings ? HomeSettings() : nil
     super.init(frame: .zero)
     overrideUserInterfaceStyle = .dark
@@ -41,7 +44,11 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     } else {
       setupNavigation()
       if let feed {
-        feed.action = { [weak self] key, id in self?.action?(key, id) }
+        feed.action = { [weak self] key, id in
+          guard let self, self.page != .messages || self.renderedQuery == (self.search.text ?? "") else { return }
+          self.endEditing(true)
+          self.action?(key, id)
+        }
         feed.visible = { [weak self] ids in self?.visible?(ids) }
         addSubview(feed.table)
       }
@@ -81,22 +88,28 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     }
     var buttons = [UIBarButtonItem]()
     if page == .messages { buttons.append(button("newGroup", "person.2.badge.plus", "Создать группу")) }
-    if page != .calls { buttons.append(button("qr", "qrcode", "Мой QR-код и сканер")) }
+    if page == .requests {
+      item.leftBarButtonItem = button("back", "chevron.backward", "Назад")
+      item.title = page.title
+    }
+    if page == .messages || page == .contacts { buttons.append(button("qr", "qrcode", "Мой QR-код и сканер")) }
     item.rightBarButtonItems = buttons
     navigation.setItems([item], animated: false)
     addSubview(navigation)
     if page == .messages {
-      search.placeholder = "@имя или ссылка SpiritChat"
+      search.placeholder = "Имя, группа или ссылка"
       search.accessibilityLabel = "Поиск по имени или ссылке"
       search.autocapitalizationType = .none
       search.autocorrectionType = .no
       search.spellCheckingType = .no
       search.returnKeyType = .search
-      search.clearButtonMode = .whileEditing
+      search.clearButtonMode = .always
       search.delegate = self
       search.addAction(UIAction { [weak self] _ in
         guard let self else { return }
-        self.action?("query", self.search.text ?? "")
+        let value = self.search.text ?? ""
+        self.feed?.table.isUserInteractionEnabled = self.renderedQuery == value
+        self.action?("query", value)
       }, for: .editingChanged)
       addSubview(search)
     }
@@ -109,7 +122,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
   }
 
   func textFieldShouldClear(_ textField: UITextField) -> Bool {
-    action?("query", "")
+    // UISearchTextField sends editingChanged after clearing the text.
     return true
   }
 
@@ -124,7 +137,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     empty.axis = .vertical
     empty.alignment = .center
     empty.spacing = 12
-    let icon = page == .calls ? "phone" : page == .contacts ? "person.badge.plus" : "bubble.left.and.bubble.right"
+    let icon = page == .requests ? "tray" : page == .calls ? "phone" : page == .contacts ? "person.badge.plus" : "bubble.left.and.bubble.right"
     let image = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 42)))
     image.tintColor = .secondaryLabel
     empty.addArrangedSubview(image)
@@ -139,6 +152,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
       empty.addArrangedSubview(l)
     }
     switch page {
+    case .requests: label("Нет запросов", .headline)
     case .contacts: label("Пока нет контактов", .headline)
     case .messages:
       label("Начните переписку", .headline)
@@ -146,7 +160,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     case .calls: label("Звонки пока недоступны", .body)
     case .settings: return
     }
-    if page != .calls {
+    if page == .contacts || page == .messages {
       let button = UIButton(type: .system)
       button.setTitle(page == .contacts ? "Добавить по QR-коду" : "Открыть QR-код", for: .normal)
       button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
@@ -160,18 +174,28 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     addSubview(empty)
   }
 
-  func render(rows: [HomeRow], profile: HomeProfile, searching: Bool, reset: Int) {
+  func render(rows: [HomeRow], profile: HomeProfile, searching: Bool, reset: Int, directoryQuery: String = "") {
+    resetSearch(reset)
     settings?.render(profile)
     if let feed {
+      let changed = renderedQuery != directoryQuery
+      if changed && renderedQuery.isEmpty { inboxOffset = max(0, feed.table.contentOffset.y) }
+      renderedQuery = directoryQuery
+      feed.table.isUserInteractionEnabled = page != .messages || (search.text ?? "") == directoryQuery
       feed.table.isHidden = searching
       empty.isHidden = searching || !rows.isEmpty
       if rows != previousRows {
         previousRows = rows
         feed.update(rows)
       }
+      if changed {
+        feed.table.layoutIfNeeded()
+        let maxOffset = max(0, feed.table.contentSize.height + feed.table.contentInset.bottom - feed.table.bounds.height)
+        let y = directoryQuery.isEmpty ? min(inboxOffset, maxOffset) : 0
+        feed.table.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+      }
       feed.reportVisible()
     }
-    resetSearch(reset)
   }
 
   override func didMoveToWindow() {
@@ -186,7 +210,9 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     navigation.frame = CGRect(x: 0, y: 6, width: width, height: 44)
     search.frame = CGRect(x: 16, y: 62, width: max(0, width - 32), height: 38)
     let area = CGRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
-    let bottom = max(safeAreaInsets.bottom, 80)
+    let keyboardTop = keyboardLayoutGuide.layoutFrame.minY
+    let keyboard = page == .messages && keyboardTop > 0 ? bounds.height - keyboardTop : 0
+    let bottom = max(keyboard, page == .requests ? max(safeAreaInsets.bottom, 16) : max(safeAreaInsets.bottom, 80))
     if let table = settings?.table ?? feed?.table {
       table.frame = area
       if table.contentInset.bottom != bottom {

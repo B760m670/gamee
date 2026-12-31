@@ -9,9 +9,10 @@ private struct RowInput: Record {
   @Field var time = ""
   @Field var avatar = ""
   @Field var initials = ""
+  @Field var busy = false
 
   var row: HomeRow {
-    HomeRow(kind: kind, id: id, title: title, subtitle: subtitle, time: time, avatar: avatar, initials: initials)
+    HomeRow(kind: kind, id: id, title: title, subtitle: subtitle, time: time, avatar: avatar, initials: initials, busy: busy)
   }
 }
 
@@ -33,11 +34,13 @@ private struct ProfileInput: Record {
 public final class SpiritHomeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SpiritHome")
+    Constant("directoryVersion") { 1 }
     View(SpiritHomeView.self) {
       Events("onRoute", "onPeers")
       Prop("page") { (view, page: String) in view.page = HomePage(rawValue: page) }
       Prop("rows") { (view, rows: [RowInput]) in view.rows = rows.map { $0.row } }
       Prop("profile") { (view, input: ProfileInput) in view.profile = input.profile }
+      Prop("directoryQuery") { (view, value: String) in view.directoryQuery = value }
       Prop("searching") { (view, value: Bool) in view.searching = value }
       Prop("resetToken") { (view, value: Int) in view.resetToken = value }
       OnViewDidUpdateProps { (view: SpiritHomeView) in view.updateHome() }
@@ -52,6 +55,7 @@ public class SpiritHomeView: ExpoView {
   var profile = HomeProfile()
   var page: HomePage?
   var searching = false
+  var directoryQuery = ""
   var resetToken = 0
   private var surface: SpiritHome?
 
@@ -67,6 +71,6 @@ public class SpiritHomeView: ExpoView {
       addSubview(home)
       surface = home
     }
-    surface?.render(rows: rows, profile: profile, searching: searching, reset: resetToken)
+    surface?.render(rows: rows, profile: profile, searching: searching, reset: resetToken, directoryQuery: directoryQuery)
   }
 }
