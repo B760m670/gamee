@@ -1,4 +1,4 @@
 {
   "platforms": ["ios"],
-  "ios": { "modules": ["SpiritHomeModule"] }
+  "ios": { "modules": ["SpiritHomeModule", "SpiritTimelineModule", "SpiritComposerModule"] }
 }
