@@ -26,6 +26,7 @@ export function normalizeUsernameQuery(raw: string): string {
  * (this node's local chain view not being caught up yet).
  */
 export function useUsernameSearch(query: string) {
+  const [attempt, setAttempt] = useState(0)
   const [answer, setAnswer] = useState<{
     account: string
     name: string
@@ -54,7 +55,7 @@ export function useUsernameSearch(query: string) {
         // The native slot changes before the async profile reload completes.
         if (activeFingerprint() !== fingerprint) return
         const owner = await queryLedgerUsernameOwner(normalized)
-        if (cancelled) return
+        if (cancelled || activeFingerprint() !== fingerprint) return
         const results = owner.status === 'found'
           ? [{ peerId: owner.peerId, fingerprint: owner.fingerprint, publicKeyBase64: owner.ownerPublicKeyBase64, username: normalized }]
           : []
@@ -90,7 +91,7 @@ export function useUsernameSearch(query: string) {
       unsubscribe()
       clearTimeout(timer)
     }
-  }, [normalized, fingerprint, validation])
+  }, [normalized, fingerprint, validation, attempt])
 
   // Effects run after render. Never expose the previous account's answer,
   // even for the first frame after a switch with an unchanged search box.
@@ -100,5 +101,6 @@ export function useUsernameSearch(query: string) {
     loading: !!fingerprint && !validation && !current,
     error: validation ?? current?.error ?? null,
     hasSynced,
+    retry: () => setAttempt(n => n + 1),
   }
 }

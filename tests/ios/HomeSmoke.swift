@@ -96,6 +96,33 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     precondition(last == "query/alexander")
     _ = home.textFieldShouldReturn(home.search)
     precondition(last == "submit/alexander")
+    step("Directory")
+    let matches = [
+      HomeRow(kind: "section", id: "exact", title: "ПО ИМЕНИ"),
+      HomeRow(kind: "found", id: "alex", title: "@alexander", subtitle: "1234 5678 9012", initials: "А"),
+      HomeRow(kind: "section", id: "local", title: "НА УСТРОЙСТВЕ"),
+      HomeRow(kind: "saved", id: "alex2", title: "@alexander22", subtitle: "1234 0123 4567", initials: "А"),
+      HomeRow(kind: "room", id: "garden", title: "Alexander Garden", subtitle: "Группа"),
+    ]
+    home.render(rows: matches, profile: HomeProfile(), searching: false, reset: 0, directoryQuery: "alexander")
+    feed.table.layoutIfNeeded()
+    snapshot("search", home: home)
+    let hit = IndexPath(row: 1, section: 0)
+    feed.tableView(feed.table, didSelectRowAt: hit)
+    precondition(last == "found/alex")
+    precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: hit) == nil)
+    home.search.text = "other"
+    home.search.sendActions(for: .editingChanged)
+    feed.tableView(feed.table, didSelectRowAt: hit)
+    precondition(last == "query/other" && !feed.table.isUserInteractionEnabled)
+    home.render(rows: [HomeRow(kind: "note", id: "wait", title: "Идёт поиск…", busy: true),
+                       HomeRow(kind: "button", id: "network", title: "Проверить подключение")],
+                profile: HomeProfile(), searching: false, reset: 0, directoryQuery: "other")
+    precondition(feed.table.isUserInteractionEnabled)
+    feed.tableView(feed.table, didSelectRowAt: IndexPath(row: 0, section: 0))
+    precondition(last == "query/other")
+    feed.tableView(feed.table, didSelectRowAt: hit)
+    precondition(last == "button/network")
     home.render(rows: [], profile: HomeProfile(), searching: true, reset: 0)
     precondition(feed.table.isHidden)
     home.render(rows: [], profile: HomeProfile(), searching: false, reset: 1)
@@ -140,10 +167,57 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     precondition(last.isEmpty)
     step("Thumbnail")
     checkAvatarSource()
+    step("Request preview and consent")
+    exerciseRequests()
     step("Conversation")
     exerciseChat()
     step("Done")
     try! "PASS".write(to: documents.appendingPathComponent("result"), atomically: true, encoding: .utf8)
+  }
+
+  private func exerciseRequests() {
+    let controller = UIViewController()
+    let home = SpiritHome(page: .requests)
+    let feed = home.feed!
+    controller.view.backgroundColor = .black
+    controller.view.addSubview(home)
+    home.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      home.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
+      home.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
+      home.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
+      home.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor),
+    ])
+    window!.rootViewController = controller
+    window!.layoutIfNeeded()
+    controller.view.layoutIfNeeded()
+    var events = [String]()
+    home.action = { events.append($0 + "/" + $1) }
+    var rows = [
+      HomeRow(kind: "note", id: "info", title: "Запрос можно открыть до принятия.",
+              subtitle: "В списке чатов он появится только после вашего согласия."),
+      HomeRow(kind: "pending", id: "a", title: "@daria", subtitle: "Привет! Ты на связи?", time: "11:26", initials: "Д"),
+      HomeRow(kind: "pending", id: "b", title: "1234 5678 9012", subtitle: "Встречаемся завтра в парке?", time: "Вчера"),
+    ]
+    home.render(rows: rows, profile: HomeProfile(), searching: false, reset: 0)
+    feed.table.layoutIfNeeded()
+    snapshot("requests", home: home)
+    let path = IndexPath(row: 1, section: 0)
+    let cell = feed.table.cellForRow(at: path) as! RequestCell
+    feed.tableView(feed.table, didSelectRowAt: path)
+    precondition(events == ["pending/a"])
+    precondition(feed.tableView(feed.table, trailingSwipeActionsConfigurationForRowAt: path) == nil)
+    cell.options.sendActions(for: .touchUpInside)
+    cell.accept.sendActions(for: .touchUpInside)
+    precondition(events == ["pending/a", "options/a", "accept/a"])
+    rows[1].busy = true
+    home.render(rows: rows, profile: HomeProfile(), searching: false, reset: 0)
+    feed.table.layoutIfNeeded()
+    feed.tableView(feed.table, didSelectRowAt: path)
+    cell.accept.sendActions(for: .touchUpInside)
+    home.render(rows: [], profile: HomeProfile(), searching: false, reset: 0)
+    cell.options.sendActions(for: .touchUpInside)
+    precondition(events.count == 3 && feed.table.numberOfRows(inSection: 0) == 0)
   }
 
   private func checkAvatarSource() {

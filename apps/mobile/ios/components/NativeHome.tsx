@@ -7,7 +7,7 @@ import { useProfileStore } from '../store/profile'
 import type { HomeRow } from '../utils/homeRows'
 
 interface Props {
-  page: 'settings' | 'messages' | 'calls' | 'contacts'
+  page: 'settings' | 'messages' | 'calls' | 'contacts' | 'requests'
   rows?: HomeRow[]
   profile?: {
     name: string; fingerprint: string; username: string; avatar: string
@@ -15,6 +15,7 @@ interface Props {
   }
   searching?: boolean
   resetToken?: number
+  directoryQuery?: string
   onAction?: (key: string, id: string) => void
 }
 
@@ -23,7 +24,9 @@ interface SurfaceProps extends ViewProps, Omit<Props, 'onAction'> {
   onPeers: (event: NativeSyntheticEvent<{ ids: string[] }>) => void
 }
 
-const Surface = Platform.OS === 'ios' && requireOptionalNativeModule('SpiritHome')
+const home = Platform.OS === 'ios' ? requireOptionalNativeModule<{ directoryVersion?: number }>('SpiritHome') : null
+export const hasNativeDirectory = home?.directoryVersion === 1
+const Surface = home
   ? requireNativeView<SurfaceProps>('SpiritHome') : null
 export const hasNativeHome = !!Surface
 
@@ -33,7 +36,7 @@ export function NativeHome({ onAction, rows, ...props }: Props) {
   const account = useProfileStore(s => s.fingerprint)
   const paths = usePeerAvatarStore(s => s.localPaths)
   const projected = useMemo(() => rows?.map(row => {
-    const path = (row.kind === 'chat' || row.kind === 'contact') && paths[row.id]
+    const path = ['chat', 'contact', 'pending', 'saved', 'found'].includes(row.kind) && paths[row.id]
     return path ? { ...row, avatar: path } : row
   }), [rows, paths])
   const active = useRef(false)
@@ -69,7 +72,7 @@ export function NativeHome({ onAction, rows, ...props }: Props) {
   return <Surface key={account} {...props} rows={projected}
     style={props.searching ? { height: 112 } : { flex: 1 }}
     onRoute={({ nativeEvent: { key, id } }) => {
-      if (account === useProfileStore.getState().fingerprint) onAction?.(key, id)
+      if (active.current && account === useProfileStore.getState().fingerprint) onAction?.(key, id)
     }}
     onPeers={({ nativeEvent: { ids } }) => {
       if (account !== useProfileStore.getState().fingerprint) return

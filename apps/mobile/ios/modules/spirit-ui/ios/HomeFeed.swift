@@ -8,8 +8,9 @@ struct HomeRow: Equatable {
   var time = ""
   var avatar = ""
   var initials = ""
+  var busy = false
   var key: String { kind + ":" + id }
-  var peer: String? { kind == "chat" || kind == "contact" ? id : nil }
+  var peer: String? { ["chat", "contact", "pending", "saved", "found"].contains(kind) ? id : nil }
   var removalTitle: String? {
     switch kind {
     case "chat": return "Удалить чат"
@@ -96,8 +97,23 @@ final class HomeFeed: NSObject, UITableViewDelegate {
   private var scheduled = false
   private lazy var source = UITableViewDiffableDataSource<Int, String>(tableView: table) {
     [weak self] table, path, key in
+    guard let row = self?.rows[key] else { return UITableViewCell() }
+    if row.kind == "pending" {
+      let cell = table.dequeueReusableCell(withIdentifier: "pending", for: path) as! RequestCell
+      cell.show(row)
+      cell.onRequest = { [weak self] route, id in
+        guard let self, let current = self.rows[key], current.id == id, !current.busy else { return }
+        self.action?(route, id)
+      }
+      return cell
+    }
+    if ["section", "note", "button"].contains(row.kind) {
+      let cell = table.dequeueReusableCell(withIdentifier: "directory", for: path) as! DirectoryCell
+      cell.show(row)
+      return cell
+    }
     let cell = table.dequeueReusableCell(withIdentifier: "entry", for: path) as! FeedCell
-    if let row = self?.rows[key] { cell.show(row) }
+    cell.show(row)
     return cell
   }
 
@@ -109,6 +125,8 @@ final class HomeFeed: NSObject, UITableViewDelegate {
     table.estimatedRowHeight = 72
     table.rowHeight = UITableView.automaticDimension
     table.register(FeedCell.self, forCellReuseIdentifier: "entry")
+    table.register(RequestCell.self, forCellReuseIdentifier: "pending")
+    table.register(DirectoryCell.self, forCellReuseIdentifier: "directory")
     table.keyboardDismissMode = .onDrag
   }
 
@@ -135,9 +153,14 @@ final class HomeFeed: NSObject, UITableViewDelegate {
     return rows[key]
   }
 
+  func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+    guard let row = row(at: indexPath) else { return false }
+    return !row.busy && row.kind != "note" && row.kind != "section"
+  }
+
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    guard let row = row(at: indexPath) else { return }
+    guard self.tableView(tableView, shouldHighlightRowAt: indexPath), let row = row(at: indexPath) else { return }
     action?(row.kind, row.id)
   }
 
