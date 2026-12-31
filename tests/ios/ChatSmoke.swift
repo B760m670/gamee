@@ -61,8 +61,16 @@ extension SmokeScene {
       chat.layoutIfNeeded()
     }
     let table = chat.table
+    func checkTail(_ index: Int, line: UInt = #line) {
+      table.layoutIfNeeded()
+      let visible = table.indexPathsForVisibleRows?.map { $0.row } ?? []
+      let rect = table.rectForRow(at: IndexPath(row: index, section: 0))
+      let gap = table.bounds.maxY - rect.maxY
+      precondition(visible.contains(index) && chat.jump.isHidden && abs(gap - 8) < 1,
+                   "Expected last row \(index), visible \(visible), gap \(gap), jump hidden \(chat.jump.isHidden), size \(table.contentSize), bounds \(table.bounds)", line: line)
+    }
     render(more: true)
-    precondition(table.indexPathsForVisibleRows?.last?.row == 79)
+    checkTail(79)
     table.contentOffset.y = 110
     precondition(actions == ["older/0"])
     let path = table.indexPathsForVisibleRows!.first!
@@ -85,7 +93,7 @@ extension SmokeScene {
     precondition(!chat.jump.isHidden && table.numberOfRows(inSection: 0) == 81)
     rows.append(ChatRow(id: "mine", text: "Ответ", time: "09:16", outgoing: true, status: "queued"))
     render()
-    precondition(table.indexPathsForVisibleRows?.last?.row == 81 && chat.jump.isHidden)
+    checkTail(81)
     // A window containing older messages must page forwards near its end
     // and jump straight back to the real tail on an explicit button tap.
     table.contentOffset.y = 280
@@ -96,7 +104,7 @@ extension SmokeScene {
     precondition(actions.last == "latest/mine")
     rows.append(ChatRow(id: "last", text: "Последнее", time: "09:17"))
     render()
-    precondition(chat.jump.isHidden && table.indexPathsForVisibleRows?.last?.row == 82)
+    checkTail(82)
     rows = []
     render()
     precondition(table.numberOfRows(inSection: 0) == 0)

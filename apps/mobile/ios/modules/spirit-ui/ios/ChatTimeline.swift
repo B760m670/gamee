@@ -68,7 +68,7 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
 
   private func anchor(evenAtBottom: Bool = false) -> Anchor? {
     guard table.bounds.height > 0, evenAtBottom || bottom - table.contentOffset.y > 28,
-          let path = table.indexPathsForVisibleRows?.first, rows.indices.contains(path.row) else { return nil }
+          let path = table.indexPathsForVisibleRows?.min(), rows.indices.contains(path.row) else { return nil }
     return Anchor(id: rows[path.row].id, offset: table.rectForRow(at: path).minY - table.contentOffset.y,
                   previous: table.contentOffset.y)
   }
@@ -83,6 +83,15 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
       } else {
         next = position.previous
       }
+    }
+    if position == nil, !rows.isEmpty, table.bounds.height > 0 {
+      // UITableView may still have the previous contentSize on the frame
+      // in which rows change. Target the actual last row before aligning
+      // the bottom inset, even if the user was reading far up the thread.
+      let end = IndexPath(row: rows.count - 1, section: 0)
+      table.scrollToRow(at: end, at: .bottom, animated: false)
+      table.layoutIfNeeded()
+      next = bottom
     }
     table.setContentOffset(CGPoint(x: 0, y: max(-table.contentInset.top, min(next, bottom))), animated: false)
     table.layoutIfNeeded()
@@ -163,17 +172,13 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     let simpleAppend = items.count == rows.count + 1 && items.dropLast().elementsEqual(rows)
     rows = items
     if simpleAppend && items.count > 1 && table.window != nil && table.bounds.width > 0 {
-      // Only the former tail can change shape. Inserting a row avoids
-      // decoding or laying out older bubbles again on each send.
+      // Retain all the measured heights except the last pair. Commit the
+      // new row count synchronously before restoring the scroll position.
+      // UIKit may defer completion even for batch inserts with no animation.
       let end = rows.count - 1
       if end > 0 { layouts[end - 1] = layout(for: end - 1) }
       layouts.append(layout(for: end))
-      UIView.performWithoutAnimation {
-        table.beginUpdates()
-        if end > 0 { table.reloadRows(at: [IndexPath(row: end - 1, section: 0)], with: .none) }
-        table.insertRows(at: [IndexPath(row: end, section: 0)], with: .none)
-        table.endUpdates()
-      }
+      table.reloadData()
     } else {
       rebuild()
     }
