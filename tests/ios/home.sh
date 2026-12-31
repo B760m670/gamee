@@ -13,7 +13,7 @@ xcrun simctl boot "$phone"
 cd apps/mobile/ios/modules/spirit-ui/ios
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library \
   -target "$(uname -m)-apple-ios16.4-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-  Home*.swift SpiritHome.swift "$OLDPWD/tests/ios/HomeSmoke.swift" -o "$app/HomeSmoke"
+  Home*.swift SpiritHome.swift Chat*.swift "$OLDPWD/tests/ios/"*Smoke.swift -o "$app/HomeSmoke"
 cat > "$app/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>HomeSmoke</string>
@@ -45,7 +45,7 @@ for attempt in {1..210}; do
   if test -s "$data/Documents/result"; then
     grep -q PASS "$data/Documents/result"
     cp "$data"/Documents/*.png "$out/"
-    echo 'Passed native inbox, search, contact, settings and routing checks'
+    echo 'Passed native inbox, search, contact, settings, conversation and routing checks'
     exit 0
   fi
   kill -0 "$client" 2>/dev/null || break

@@ -140,6 +140,9 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     precondition(last.isEmpty)
     step("Thumbnail")
     checkAvatarSource()
+    step("Conversation")
+    exerciseChat()
+    step("Done")
     try! "PASS".write(to: documents.appendingPathComponent("result"), atomically: true, encoding: .utf8)
   }
 
