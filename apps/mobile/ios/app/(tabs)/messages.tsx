@@ -1,6 +1,6 @@
-import { NativeHome, hasNativeHome } from '../../components/NativeHome'
-import { inboxRows } from '../../utils/homeRows'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { NativeHome, hasNativeHome, hasNativeDirectory } from '../../components/NativeHome'
+import { inboxRows, searchRows, type HomeRow } from '../../utils/homeRows'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
   ActivityIndicator, Keyboard, Alert, StyleSheet,
@@ -72,7 +72,7 @@ export default function ChatsScreen() {
     router.push({ pathname: '/contact/v1/[key]', params: { key, ...(via ? { via } : {}) } })
   }
 
-  const { results: rawResults, loading: searching, error } = useUsernameSearch(isContactLink ? '' : query)
+  const { results: rawResults, loading: searching, error, hasSynced, retry } = useUsernameSearch(isContactLink ? '' : query)
   // The ledger resolves at most one owner. A self-match is a real result,
   // even when the local node hasn't reported its peer ID yet.
   const isSelf = rawResults.some(u => u.publicKeyBase64 === myKey || (!!myPeerId && u.peerId === myPeerId))
@@ -104,8 +104,24 @@ export default function ChatsScreen() {
 
   const discoverable = useAccountNetwork(s => s.internetEnabled)
   const search = useAccountNetwork(s => s.search)
-  const stage = search?.username === term ? search.stage : ''
+  const stage = discoverable && search?.username === term ? search.stage : ''
   const checking = discoverable && ['waiting', 'looking', 'retrying', 'connecting', 'syncing'].includes(stage)
+  const nativeSearch = hasNativeDirectory && active
+  const ready = chatsReady && contactsReady && groupsReady
+  const directory = useMemo<HomeRow[]>(() => {
+    if (!nativeSearch) return []
+    if (!ready) return [{ kind: 'note', id: 'loading', title: 'Загружаем…', busy: true }]
+    return searchRows({
+      term, account: multipleAccounts ? myFingerprint : '',
+      link: isContactLink ? (key ? 'valid' : 'invalid') : null,
+      matches: rawResults, self: isSelf, loading: searching, error, invalid: !!validateUsername(term),
+      checking, discoverable, synced: hasSynced, canSearch: !!myPeerId, stage, progress: searchStages[stage],
+    }, items, contacts, groupItems)
+  }, [nativeSearch, ready, term, multipleAccounts, myFingerprint, isContactLink, key, rawResults,
+    isSelf, searching, error, checking, discoverable, hasSynced, myPeerId, stage, items, contacts, groupItems])
+  const latestTerm = useRef(term)
+  latestTerm.current = term
+
   function submitSearch() {
     Keyboard.dismiss()
     if (isContactLink) return inspectContact()
@@ -113,7 +129,7 @@ export default function ChatsScreen() {
     if (!discoverable) {
       confirmDiscovery(() => {
         const profile = useProfileStore.getState()
-        if (profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
+        if (latestTerm.current !== term || profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
         try {
           configureInternet(myPeerId, true, profile.username)
           useNetworkStore.getState().setInternet(myFingerprint, true)
@@ -176,9 +192,40 @@ export default function ChatsScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
       {hasNativeHome ? (
-        <NativeHome page="messages" rows={inbox} searching={active} resetToken={resetToken}
+        <NativeHome page="messages" rows={nativeSearch ? directory : inbox}
+          {...(hasNativeDirectory ? { directoryQuery: query } : {})}
+          searching={active && !hasNativeDirectory} resetToken={resetToken}
           onAction={(action, id) => {
+            if (['button', 'found', 'saved', 'room'].includes(action) &&
+              !directory.some(row => row.kind === action && row.id === id)) return
             switch (action) {
+              case 'button':
+                if (id === 'inspect') inspectContact()
+                else if (id === 'internet') submitSearch()
+                else if (id === 'accounts') router.push('/settings/accounts')
+                else if (id === 'network') router.push('/settings/network')
+                else if (id === 'qr') { Keyboard.dismiss(); setQrVisible(true) }
+                else if (id === 'retry') retry()
+                break
+              case 'found': {
+                const user = rawResults.find(r => r.peerId === id)
+                if (user && !isSelf) openFoundUser(user)
+                break
+              }
+              case 'saved': {
+                const c = contacts[id]
+                if (items.some(item => item.peerId === id)) {
+                  clearSearch()
+                  openChat(id)
+                } else if (c) {
+                  openFoundUser({ peerId: id, username: c.peerUsername ?? '',
+                    fingerprint: c.peerFingerprint, publicKeyBase64: c.peerPublicKeyBase64 })
+                }
+                break
+              }
+              case 'room':
+                if (groups[id]) { clearSearch(); openGroup(id) }
+                break
               case 'query': setQuery(id); break
               case 'submit': if (id === query) submitSearch(); break
               case 'qr': setQrVisible(true); break
@@ -240,10 +287,10 @@ export default function ChatsScreen() {
           <Ionicons name="chevron-forward" size={16} color="#a1a1aa" />
         </Pressable>
       )}
-      {active && multipleAccounts ? (
+      {active && !hasNativeDirectory && multipleAccounts ? (
         <Text style={s.account}>Поиск от имени {myFingerprint}</Text>
       ) : null}
-      {active ? (
+      {active && !hasNativeDirectory ? (
         isContactLink ? (
           <View style={s.hint}>
             <Ionicons name="link" size={38} color="#a1a1aa" />
