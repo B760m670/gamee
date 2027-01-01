@@ -1,3 +1,4 @@
+import { usePalette } from '../store/appearance'
 import { memo, useEffect } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -24,6 +25,7 @@ function formatDuration(ms: number | null): string {
  * it's audio-only, so the player is purely a headless audio engine here.
  */
 function VoiceNoteBase({ media, outgoing }: Props) {
+  const colors = usePalette()
   const player = useVideoPlayer(media.localPath, p => {
     p.loop = false
   })
@@ -38,7 +40,7 @@ function VoiceNoteBase({ media, outgoing }: Props) {
     return () => sub.remove()
   }, [player])
 
-  const tint = outgoing ? '#fff' : '#e5e5e7'
+  const tint = outgoing ? colors.onAccent : colors.text
 
   function toggle() {
     if (isPlaying) player.pause()

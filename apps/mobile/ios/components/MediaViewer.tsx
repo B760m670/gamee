@@ -40,13 +40,13 @@ function useSave(media: ChatMedia) {
   return { save, saving, notice }
 }
 
-export function SaveAttachment({ media }: { media: ChatMedia }) {
+export function SaveAttachment({ media, color }: { media: ChatMedia; color: string }) {
   const { save, saving, notice } = useSave(media)
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={notice || 'Сохранить в Файлы'}
       style={s.icon} onPress={() => save(false)} disabled={saving}>
-      {saving ? <ActivityIndicator color="#fff" /> :
-        <Ionicons name={notice ? 'checkmark' : 'download-outline'} size={22} color="#fff" />}
+      {saving ? <ActivityIndicator color={color} /> :
+        <Ionicons name={notice ? 'checkmark' : 'download-outline'} size={22} color={color} />}
     </Pressable>
   )
 }
@@ -107,7 +107,7 @@ export function MediaViewer({ media, onClose }: { media: ChatMedia, onClose: () 
   const { save, saving, notice } = useSave(media)
   const canSaveToGallery = Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 29)
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose() }}>
+    <Modal backdropColor="#000000" visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => { if (!saving) onClose() }}>
       <GestureHandlerRootView style={[s.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }]}>
         <View style={s.header}>
           <Text style={s.title}>{video ? 'Видео' : 'Фото'}</Text>

@@ -1,5 +1,7 @@
+import { themedStyles } from '../store/appearance'
 import { memo } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
+import { formatWhen } from '../utils/homeRows'
 import { PeerAvatar } from './PeerAvatar'
 import type { Conversation } from '../store/chat'
 
@@ -10,20 +12,8 @@ interface Props {
   onLongPress?: (item: Conversation) => void
 }
 
-function formatWhen(epochMs: number): string {
-  if (!epochMs) return ''
-  const d = new Date(epochMs)
-  const now = new Date()
-  const sameDay = d.toDateString() === now.toDateString()
-  if (sameDay) {
-    return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-  }
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1)
-  if (d.toDateString() === yesterday.toDateString()) return 'Вчера'
-  return `${d.getDate().toString().padStart(2, '0')}.${(d.getMonth() + 1).toString().padStart(2, '0')}`
-}
-
 function ConversationRowBase({ item, onPress, onLongPress }: Props) {
+  const { s } = useStyles()
   const title = item.peerUsername ? `@${item.peerUsername}` : item.peerFingerprint
 
   return (
@@ -34,25 +24,29 @@ function ConversationRowBase({ item, onPress, onLongPress }: Props) {
       delayLongPress={350}
     >
       <PeerAvatar peerId={item.peerId} size={54} username={item.peerUsername ?? undefined} />
-      <View style={s.center}>
-        <Text style={s.title} numberOfLines={1}>{title}</Text>
+      <View style={s.details}>
+        <View style={s.center}>
+          <Text style={s.title} numberOfLines={1}>{title}</Text>
+          <Text style={s.time}>{formatWhen(item.lastMessageAt)}</Text>
+        </View>
         <Text style={s.preview} numberOfLines={1}>{item.lastMessageText}</Text>
       </View>
-      <Text style={s.time}>{formatWhen(item.lastMessageAt)}</Text>
     </Pressable>
   )
 }
 
 export const ConversationRow = memo(ConversationRowBase)
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingHorizontal: 16, paddingVertical: 8,
+    paddingLeft: 16,
   },
-  rowPressed: { backgroundColor: '#1a1a1e' },
-  center:  { flex: 1, gap: 3 },
-  title:   { color: '#fff', fontSize: 16, fontWeight: '600' },
-  preview: { color: '#71717a', fontSize: 14 },
-  time:    { color: '#52525b', fontSize: 12 },
-})
+  rowPressed: { backgroundColor: colors.card },
+  details: { flex: 1, minHeight: 72, paddingVertical: 10, paddingRight: 16, gap: 4, justifyContent: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
+  center: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  title:   { flex: 1, color: colors.text, fontSize: 17, fontWeight: '600' },
+  preview: { color: colors.muted, fontSize: 15 },
+  time:    { color: colors.muted, fontSize: 13 },
+}))

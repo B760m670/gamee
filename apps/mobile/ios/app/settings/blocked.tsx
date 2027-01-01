@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useEffect } from 'react'
 import { View, Text, FlatList, Pressable, Alert, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -16,6 +17,7 @@ import { useConsentStore, type ConsentStance } from '../../store/consent'
  * profile can become unreachable by every other route.
  */
 export default function BlockedScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
 
@@ -69,8 +71,8 @@ export default function BlockedScreen() {
     <View style={s.root}>
       <View style={[s.nav, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={() => router.back()} style={s.backWrap}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Text style={s.navTitle}>Заблокированные</Text>
@@ -92,7 +94,7 @@ export default function BlockedScreen() {
         ListEmptyComponent={
           loaded ? (
             <View style={s.empty}>
-              <Ionicons name="shield-checkmark-outline" size={40} color="#3f3f46" />
+              <Ionicons name="shield-checkmark-outline" size={40} color={colors.muted} />
               <Text style={s.emptyText}>Никто не заблокирован</Text>
             </View>
           ) : null
@@ -122,8 +124,8 @@ export default function BlockedScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   nav: {
     flexDirection: 'row', alignItems: 'center',
@@ -131,22 +133,22 @@ const s = StyleSheet.create({
   },
   backWrap: {},
   backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  navTitle: { flex: 1, textAlign: 'center', color: '#fff', fontSize: 17, fontWeight: '600' },
+  navTitle: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 17, fontWeight: '600' },
   navSpacer: { width: 40 },
 
-  hint: { color: '#71717a', fontSize: 13, lineHeight: 18, paddingVertical: 12 },
+  hint: { color: colors.muted, fontSize: 13, lineHeight: 18, paddingVertical: 12 },
 
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
   rowText: { flex: 1 },
-  rowTitle: { color: '#fff', fontSize: 16 },
-  rowSub: { color: '#71717a', fontSize: 13, marginTop: 2 },
-  liftBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: '#1c1c1e' },
-  liftText: { color: '#2f7bff', fontSize: 14, fontWeight: '600' },
+  rowTitle: { color: colors.text, fontSize: 16 },
+  rowSub: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  liftBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: colors.card },
+  liftText: { color: colors.accent, fontSize: 14, fontWeight: '600' },
 
   empty: { alignItems: 'center', paddingTop: 80, gap: 12 },
-  emptyText: { color: '#52525b', fontSize: 15 },
-})
+  emptyText: { color: colors.muted, fontSize: 15 },
+}))

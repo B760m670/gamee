@@ -1,11 +1,13 @@
+import { restoreAppearance, useAppearance, usePalette } from '../store/appearance'
 import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
 import { AndroidUpdates } from '../components/AndroidUpdates'
-import { Component, useEffect } from 'react'
-import { View, Text, ScrollView } from 'react-native'
-import { Stack } from 'expo-router'
+import { Component, useEffect, useLayoutEffect, useMemo } from 'react'
+import { Appearance, View, Text, ScrollView } from 'react-native'
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
+import * as SystemUI from 'expo-system-ui'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
-import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { useFonts, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-fonts/nunito'
 import {
@@ -45,34 +47,36 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Er
   }
 }
 
-/**
- * Global, always-visible surface for `p2pStartupError` (see profile.ts's
- * doc comment on the field) — onboarding no longer blocks on a P2P
- * startup failure, so this is the only place left where the real
- * underlying reason is still shown, in an environment (sideloaded via
- * LiveContainer) where standard OS crash/diagnostic logs aren't reliably
- * reachable. Not dismissible: it reflects live state (see profile.ts's
- * background retry loop in `bootstrap`) and disappears on its own the
- * moment P2P actually comes up.
- */
-function P2pStartupErrorBanner() {
-  const error = useProfileStore(s => s.p2pStartupError)
-  if (!error) return null
+// Keep diagnostics in Settings. The banner must never cover a back button.
+function ConnectionNotice() {
+  const colors = usePalette()
+  const insets = useSafeAreaInsets()
+  const failed = useProfileStore(s => !!s.p2pStartupError)
+  if (!failed) return null
   return (
-    <View style={{
-      position: 'absolute', top: 50, left: 12, right: 12, zIndex: 999,
-      backgroundColor: 'rgba(127,29,29,0.92)', borderRadius: 12, borderWidth: 1, borderColor: '#b91c1c',
-      padding: 12,
-    }}>
-      <Text style={{ color: '#fecaca', fontSize: 11, fontWeight: '700', marginBottom: 4 }}>
-        P2P не запустился
+    <View pointerEvents="none" style={{ backgroundColor: colors.errorPanel, padding: 8, paddingBottom: Math.max(8, insets.bottom) }}>
+      <Text accessibilityRole="alert" style={{ color: colors.danger, textAlign: 'center', fontSize: 13 }}>
+        Нет связи. Пробуем подключиться снова…
       </Text>
-      <Text style={{ color: '#fecaca', fontSize: 11 }}>{error}</Text>
     </View>
   )
 }
 
 export default function RootLayout() {
+  const colors = usePalette()
+  const ready = useAppearance(s => s.ready)
+  const background = colors.background
+  const theme = useMemo(() => {
+    const base = colors.mode === 'dark' ? DarkTheme : DefaultTheme
+    return { ...base, colors: { ...base.colors, background, card: background, primary: colors.primary } }
+  }, [colors, background])
+  useEffect(() => { void restoreAppearance() }, [])
+  useLayoutEffect(() => {
+    if (!ready) return
+    // Match UIKit, native tabs and the window exposed by a swipe-back.
+    Appearance.setColorScheme(colors.mode)
+    void SystemUI.setBackgroundColorAsync(background).catch(() => {})
+  }, [ready, colors, background])
   const [fontsLoaded] = useFonts({ Nunito_700Bold, Nunito_800ExtraBold })
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
@@ -139,21 +143,19 @@ export default function RootLayout() {
 
   useEffect(() => addP2pEventListener(useNetworkStore.getState().handleEvent, { includeInactive: true }), [])
 
+  if (!ready) return null
   return (
     <ErrorBoundary>
-      <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
-        <SafeAreaProvider style={{ backgroundColor: '#000000' }}>
+      <GestureHandlerRootView style={{ flex: 1, backgroundColor: background }}>
+        <SafeAreaProvider style={{ backgroundColor: background }}>
           <QueryClientProvider client={queryClient}>
-            <StatusBar style="light" />
-            <P2pStartupErrorBanner />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: '#000000' },
-              }}
-            >
-              <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
-            </Stack>
+            <StatusBar style={colors.mode === 'dark' ? 'light' : 'dark'} />
+            <ThemeProvider value={theme}>
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: background } }}>
+                <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />
+              </Stack>
+              <ConnectionNotice />
+            </ThemeProvider>
             <AndroidUpdates />
           </QueryClientProvider>
         </SafeAreaProvider>

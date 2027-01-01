@@ -274,3 +274,56 @@ test('an unopened group retains earlier sent media when a new attachment arrives
   const history = await group().openGroup('team')
   assert.deepEqual(history.map(m => m.media.localPath), ['file:///chat/archive.jpg', 'file:///chat/new.mp4'])
 })
+
+
+test('only the changed outgoing row is replaced, repeated and missing receipts keep the snapshot', async () => {
+  const { state } = await chat()
+  await state().openConversation(peer)
+  await state().sendMessage('alice', 'message')
+  state().handleChatEvent(receive(2, 'reply'))
+  const history = () => state().messages.alice
+  const before = history()
+  const ack = { type: 'messageSent', selfFingerprint: 'bob', peerId: 'alice', localId: 'out1', transport: 'direct' }
+  state().handleChatEvent(ack)
+  const delivered = history()
+  assert.notEqual(delivered, before)
+  assert.equal(delivered[0].status, 'peerAccepted')
+  assert.equal(delivered[1], before[1])
+  state().handleChatEvent(ack)
+  state().handleChatEvent({ ...ack, localId: 'deleted' })
+  state().handleChatEvent({ ...ack, localId: delivered[1].localId })
+  assert.equal(history(), delivered)
+})
+
+const timeline = {}
+const timelineSource = ts.transpileModule(readFileSync(new URL('../utils/timeline.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText
+new Function('exports', timelineSource)(timeline)
+
+test('inverted timeline reads only the requested rows and retains their identity', () => {
+  const data = Array.from({ length: 50000 }, (_, i) => ({ localId: String(i) }))
+  let reads = 0
+  const history = new Proxy(data, { get(target, key) {
+    if (key !== 'length') reads++
+    return target[key]
+  } })
+  assert.equal(timeline.messageCount(history), 50000)
+  assert.equal(timeline.newestFirst(history, 0), data[49999])
+  assert.equal(timeline.newestFirst(history, 123), data[49876])
+  assert.equal(timeline.newestFirst(history, 49999), data[0])
+  assert.equal(reads, 3)
+})
+
+test('only live appends trigger motion, not hydration, status, deletion or a replaced history', () => {
+  const a = { localId: 'a' }, b = { localId: 'b' }
+  const empty = { count: 0, ready: true }
+  const seen = { count: 1, ready: true, lastId: 'a' }
+  assert.equal(timeline.appendedTo(empty, [a], true), true)
+  assert.equal(timeline.appendedTo({ ...empty, ready: false }, [a], true), false)
+  assert.equal(timeline.appendedTo(empty, [a], false), false)
+  assert.equal(timeline.appendedTo(seen, [a, b], true), true)
+  assert.equal(timeline.appendedTo(seen, [{ ...a, status: 'peerAccepted' }], true), false)
+  assert.equal(timeline.appendedTo(seen, [], true), false)
+  assert.equal(timeline.appendedTo(seen, [b, a], true), false)
+})

@@ -178,6 +178,10 @@ fn is_publishable(addr: &Multiaddr) -> bool {
     })
 }
 
+fn relay_endpoint(address: &Multiaddr) -> bool {
+    is_publishable(address) && !address.iter().any(|p| p == Protocol::P2pCircuit)
+}
+
 pub struct P2pNode {
     network: bootstrap::NetworkControl,
     local_peer_id: PeerId,
@@ -799,10 +803,49 @@ async fn run_event_loop(
     let mut identified = std::collections::HashSet::new();
     let mut private_dht_ready = false;
     let mut advertise_relay = false;
+    let control = peers.control.clone();
+    let operator = swarm.behaviour().circuit_relay.operator();
+    let mut volunteer_announcement = false;
+    if !operator && control.volunteer_status().requested {
+        control.relay_changed.notify_one();
+    }
     let mut deferred_private_commands = std::collections::VecDeque::new();
     loop {
         tokio::select! {
+            _ = control.relay_changed.notified(), if !operator => {
+                let on = control.volunteer_status().requested;
+                if on == swarm.behaviour().circuit_relay.enabled() { continue; }
+                // A libp2p connection advertises its protocol set at setup.
+                // Retire direct handlers only, retaining the swarm, ledger,
+                // DHT, outbox and listeners. The peer cache re-dials them.
+                for id in swarm.behaviour_mut().circuit_relay.switch(local_peer_id, on) {
+                    swarm.close_connection(id);
+                }
+                for addr in own_listen_addresses.iter().filter(|a| relay_endpoint(a)) {
+                    if on { swarm.add_external_address(addr.clone()); }
+                    else { swarm.remove_external_address(addr); }
+                }
+                volunteer_announcement = on;
+                if !on {
+                    swarm.behaviour_mut().kad.stop_providing(&public_relay::provider_key());
+                    for id in pending.announce_public_relay.drain() {
+                        if let Some(mut q) = swarm.behaviour_mut().kad.query_mut(&id) { q.finish(); }
+                    }
+                }
+                let mut status = control.volunteer.lock().unwrap_or_else(|e| e.into_inner());
+                *status = crate::VolunteerStatus {
+                    enabled: on, requested: status.requested, ..Default::default()
+                };
+            }
             _ = reconnect.tick() => {
+                if volunteer_announcement && private_dht_ready && pending.announce_public_relay.is_empty()
+                    && own_listen_addresses.iter().any(relay_endpoint)
+                    && swarm.behaviour_mut().kad.kbuckets().next().is_some() {
+                    if let Ok(id) = swarm.behaviour_mut().kad.start_providing(public_relay::provider_key()) {
+                        pending.announce_public_relay.insert(id);
+                        volunteer_announcement = false;
+                    }
+                }
                 internet::maintain_circuit(&mut swarm, &mut pending, &events);
                 let connected = swarm.connected_peers().copied().collect();
                 for (id, routes) in peers.due(&connected, pending.outbound_addresses.len()) {
@@ -846,7 +889,7 @@ async fn run_event_loop(
                     if !own_listen_addresses.contains(address) {
                         own_listen_addresses.push(address.clone());
                         addresses_dirty = true;
-                        if swarm.behaviour().circuit_relay.as_ref().is_some() && is_publishable(address) {
+                        if swarm.behaviour().circuit_relay.enabled() && relay_endpoint(address) {
                             swarm.add_external_address(address.clone());
                         }
                     }
@@ -870,6 +913,9 @@ async fn run_event_loop(
                             let _ = events.send(P2pEvent::RelayReservationFailed { reason: error.to_string() });
                         }
                     }
+                }
+                if let SwarmEvent::Behaviour(BehaviourEvent::CircuitRelay(event)) = &swarm_event {
+                    control.volunteer.lock().unwrap_or_else(|e| e.into_inner()).observe(event);
                 }
                 let mut joined = false;
                 match &swarm_event {
@@ -901,6 +947,7 @@ async fn run_event_loop(
                     let query_id = swarm.behaviour_mut().kad.get_providers(public_relay::provider_key());
                     pending.discover_public_relays.insert(query_id);
                     if advertise_relay {deferred_private_commands.push_front(Command::AnnouncePublicRelay);}
+                    if !operator && swarm.behaviour().circuit_relay.enabled() { volunteer_announcement = true; }
                     for command in deferred_private_commands.drain(..) {
                         handle_command(&mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining, &known_mix_relays, &known_mix_routing_keys, local_peer_id, mix_public, &deposit_tx, &mut mix_dummy_traffic_active, &events, command);
                     }
@@ -1502,7 +1549,7 @@ fn handle_swarm_event(
             let supports_circuits = info.protocols.iter().any(|p| p.as_ref() == "/libp2p/circuit/relay/0.2.0/hop");
             if speaks_our_dht && supports_circuits {
                 if let Some(address) = route.as_ref() {
-                    let automatic = supports_chain_sync && swarm.behaviour().circuit_relay.as_ref().is_none();
+                    let automatic = supports_chain_sync && !swarm.behaviour().circuit_relay.operator();
                     pending.internet.remember_relay(peer_id, address, automatic);
                     internet::maintain_circuit(swarm, pending, events);
                 }

@@ -1,3 +1,4 @@
+import { themedStyles } from '../../../store/appearance'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
@@ -24,6 +25,7 @@ function readPeer(key: unknown): PeerInfo | null {
 // A link is an invitation, not permission to add a contact, send a message
 // or look up a remote avatar. The preview needs no network and no ledger.
 export default function ContactPreview() {
+  const { s, colors } = useStyles()
   const { key, via } = useLocalSearchParams<{ key: string; via?: string }>()
   const route = relayAddress(via)
   const [direct, setDirect] = useState(false)
@@ -93,17 +95,17 @@ export default function ContactPreview() {
         <Text style={s.action}>Закрыть</Text>
       </Pressable>
       <ScrollView contentContainerStyle={s.body}>
-        <Ionicons name="person-circle-outline" size={76} color="#77adff" />
+        <Ionicons name="person-circle-outline" size={76} color={colors.accent} />
         <Text style={s.title}>{saved ? 'Ваш контакт' : 'Контакт SpiritChat'}</Text>
         {error ? <Text style={s.text}>{error}</Text> : !ready || !peer ? (
-          <ActivityIndicator color="#77adff" />
+          <ActivityIndicator color={colors.accent} />
         ) : (
           <>
             <Text selectable style={s.fingerprint}>{peer.peerFingerprint}</Text>
             <Text style={s.text}>Сверьте эти цифры с собеседником по другому каналу или при встрече.</Text>
             <Text style={s.detail}>{route
-              ? 'Подключение через ретранслятор из QR-кода начнётся при открытии чата с разрешённой прямой доставкой. Узел увидит ваш IP и факт связи.'
-              : 'Ключ прочитан. Связь с устройством ещё не проверена. Для разных сетей попросите QR-код с адресом ретранслятора.'}</Text>
+              ? 'Если разрешена прямая доставка, при открытии чата ретранслятор увидит ваш IP и факт связи.'
+              : 'Для подключения из другой сети может понадобиться новый QR-код с включённым обнаружением через интернет.'}</Text>
             {!direct && <Pressable hitSlop={8} style={route ? s.button : undefined} onPress={() => router.push('/settings/privacy')}>
               <Text style={route ? s.primary : s.action}>Настроить прямую доставку</Text>
             </Pressable>}
@@ -120,15 +122,15 @@ export default function ContactPreview() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0b0b0e' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.panel },
   close: { alignSelf: 'flex-start', marginHorizontal: 20, paddingVertical: 8 },
   body: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 18, padding: 26 },
-  title: { color: 'white', fontSize: 24, fontWeight: '700' },
-  fingerprint: { color: 'white', fontSize: 26, letterSpacing: 1, fontVariant: ['tabular-nums'] },
-  text: { color: '#dedee5', fontSize: 16, lineHeight: 22, textAlign: 'center' },
-  detail: { color: '#acacba', fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  title: { color: colors.text, fontSize: 24, fontWeight: '700' },
+  fingerprint: { color: colors.text, fontSize: 26, letterSpacing: 1, fontVariant: ['tabular-nums'] },
+  text: { color: colors.text, fontSize: 16, lineHeight: 22, textAlign: 'center' },
+  detail: { color: colors.secondary, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   button: { backgroundColor: '#2167d2', borderRadius: 16, width: '100%', padding: 16, marginTop: 16 },
-  primary: { color: 'white', textAlign: 'center', fontWeight: '600', fontSize: 17 },
-  action: { color: '#77adff', fontSize: 16 },
-})
+  primary: { color: colors.onAccent, textAlign: 'center', fontWeight: '600', fontSize: 17 },
+  action: { color: colors.accent, fontSize: 16 },
+}))

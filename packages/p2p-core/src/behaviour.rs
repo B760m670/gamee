@@ -125,7 +125,7 @@ pub struct Behaviour {
     pub mdns: Toggle<mdns::tokio::Behaviour>,
     pub identify: identify::Behaviour,
     pub relay_client: relay::client::Behaviour,
-    pub circuit_relay: Toggle<relay::Behaviour>,
+    pub circuit_relay: crate::volunteer::CircuitRelay,
     pub dcutr: dcutr::Behaviour,
     pub envelope: request_response::cbor::Behaviour<Vec<u8>, Vec<u8>>,
     pub blob: request_response::cbor::Behaviour<Vec<u8>, BlobResponse>,
@@ -206,11 +206,7 @@ pub fn build(
             key.public(),
         )),
         relay_client,
-        circuit_relay: Toggle::from(serve_circuits.then(|| relay::Behaviour::new(peer_id, relay::Config {
-            max_circuits: 32, max_circuits_per_peer: 4,
-            max_reservations: 96, max_reservations_per_peer: 2,
-            ..Default::default()
-        }))),
+        circuit_relay: crate::volunteer::CircuitRelay::new(peer_id, serve_circuits),
         dcutr: dcutr::Behaviour::new(peer_id),
         envelope: request_response::cbor::Behaviour::new(
             [(ENVELOPE_PROTOCOL, ProtocolSupport::Full)],

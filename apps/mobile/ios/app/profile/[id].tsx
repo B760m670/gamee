@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import {
   View, Text, Pressable, ScrollView, Alert, StyleSheet,
 } from 'react-native'
@@ -31,6 +32,7 @@ const ACTIONS: ActionButton[] = [
 // already knows locally about `id` (a PeerId), from a ledger username
 // lookup or from having exchanged messages with them.
 export default function ProfileScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { id } = useLocalSearchParams<{ id: string }>()
@@ -91,8 +93,8 @@ export default function ProfileScreen() {
     <View style={s.root}>
       <View style={[s.backOverlay, { top: insets.top + 10, left: 16 }]}>
         <Pressable onPress={() => router.back()}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
       </View>
@@ -111,7 +113,7 @@ export default function ProfileScreen() {
           {ACTIONS.map(a => (
             <Pressable key={a.key} style={s.action} onPress={() => handleAction(a.key)}>
               <View style={s.actionIcon}>
-                <Ionicons name={a.icon} size={22} color="#2f7bff" />
+                <Ionicons name={a.icon} size={22} color={colors.accent} />
               </View>
               <Text style={s.actionLabel}>{a.label}</Text>
             </Pressable>
@@ -136,9 +138,9 @@ export default function ProfileScreen() {
               <Ionicons
                 name={savedContact ? 'person-remove-outline' : 'person-add-outline'}
                 size={20}
-                color={savedContact ? '#f87171' : '#2f7bff'}
+                color={savedContact ? colors.danger : colors.primary}
               />
-              <Text style={[s.contactBtnText, savedContact && { color: '#f87171' }]}>
+              <Text style={[s.contactBtnText, savedContact && { color: colors.danger }]}>
                 {savedContact ? 'Убрать из контактов' : 'В контакты'}
               </Text>
             </Pressable>
@@ -154,9 +156,9 @@ export default function ProfileScreen() {
               <Ionicons
                 name={stance === 'restricted' ? 'volume-medium-outline' : 'volume-mute-outline'}
                 size={20}
-                color={stance === 'restricted' ? '#2f7bff' : '#a1a1aa'}
+                color={stance === 'restricted' ? colors.primary : colors.secondary}
               />
-              <Text style={[s.contactBtnText, { color: stance === 'restricted' ? '#2f7bff' : '#a1a1aa' }]}>
+              <Text style={[s.contactBtnText, { color: stance === 'restricted' ? colors.primary : colors.secondary }]}>
                 {stance === 'restricted' ? 'Снять ограничение' : 'Ограничить'}
               </Text>
             </Pressable>
@@ -169,9 +171,9 @@ export default function ProfileScreen() {
             <Ionicons
               name={stance === 'blocked' ? 'lock-open-outline' : 'ban-outline'}
               size={20}
-              color={stance === 'blocked' ? '#2f7bff' : '#f87171'}
+              color={stance === 'blocked' ? colors.primary : colors.danger}
             />
-            <Text style={[s.contactBtnText, { color: stance === 'blocked' ? '#2f7bff' : '#f87171' }]}>
+            <Text style={[s.contactBtnText, { color: stance === 'blocked' ? colors.primary : colors.danger }]}>
               {stance === 'blocked' ? 'Разблокировать' : 'Заблокировать'}
             </Text>
           </Pressable>
@@ -189,8 +191,8 @@ export default function ProfileScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 
   backOverlay: { position: 'absolute', zIndex: 10 },
@@ -200,8 +202,8 @@ const s = StyleSheet.create({
   },
 
   headerSection: { alignItems: 'center', gap: 8, paddingBottom: 20 },
-  name:   { color: '#fff', fontSize: 28, fontWeight: '700', marginTop: 14, paddingHorizontal: 24 },
-  status: { color: '#52525b', fontSize: 16, fontVariant: ['tabular-nums'] },
+  name:   { color: colors.text, fontSize: 28, fontWeight: '700', marginTop: 14, paddingHorizontal: 24 },
+  status: { color: colors.muted, fontSize: 16, fontVariant: ['tabular-nums'] },
 
   actions: {
     flexDirection: 'row', justifyContent: 'center', gap: 24,
@@ -210,24 +212,24 @@ const s = StyleSheet.create({
   action:     { alignItems: 'center', gap: 6, width: 64 },
   actionIcon: {
     width: 52, height: 52, borderRadius: 26,
-    backgroundColor: '#1c1c1e', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center',
   },
-  actionLabel: { color: '#a1a1aa', fontSize: 12 },
+  actionLabel: { color: colors.secondary, fontSize: 12 },
 
-  group:     { marginHorizontal: 16, backgroundColor: '#111114', borderRadius: 16, overflow: 'hidden' },
+  group:     { marginHorizontal: 16, backgroundColor: colors.panel, borderRadius: 16, overflow: 'hidden' },
   infoRow:   { paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
-  infoLabel: { color: '#a1a1aa', fontSize: 12, fontWeight: '500' },
-  infoValue: { color: '#fff', fontSize: 16, lineHeight: 22 },
+  infoLabel: { color: colors.secondary, fontSize: 12, fontWeight: '500' },
+  infoValue: { color: colors.text, fontSize: 16, lineHeight: 22 },
 
-  errorText: { color: '#f87171', fontSize: 15 },
+  errorText: { color: colors.danger, fontSize: 15 },
 
   contactBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     paddingVertical: 14,
   },
-  contactBtnText: { color: '#2f7bff', fontSize: 16, fontWeight: '600' },
+  contactBtnText: { color: colors.accent, fontSize: 16, fontWeight: '600' },
   stanceNote: {
-    color: '#71717a', fontSize: 13, lineHeight: 18,
+    color: colors.muted, fontSize: 13, lineHeight: 18,
     paddingHorizontal: 32, paddingTop: 10,
   },
-})
+}))

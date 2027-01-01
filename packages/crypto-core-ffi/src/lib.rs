@@ -30,7 +30,7 @@ pub use handshake::{x3dh_initiate, x3dh_respond, FfiHandshakeResult, FfiRespondR
 pub use identity::{identity_fingerprint_of_public_key, identity_verify, FfiIdentity};
 pub use ledger::ledger_build_username_claim;
 pub use p2p_event::FfiP2pEvent;
-pub use p2p_node::{p2p_peer_id_from_public_key, FfiP2pNode};
+pub use p2p_node::{p2p_peer_id_from_public_key, FfiP2pNode, FfiVolunteerStatus};
 pub use prekeys::FfiPrekeyStore;
 pub use ratchet::FfiRatchet;
 pub use recovery_phrase::FfiRecoveryPhrase;

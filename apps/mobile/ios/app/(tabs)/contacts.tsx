@@ -1,3 +1,9 @@
+import { themedStyles } from '../../store/appearance'
+import { NativeHome, hasNativeHome } from '../../components/NativeHome'
+import { contactRows } from '../../utils/homeRows'
+import { useProfileStore } from '../../store/profile'
+import { useState } from 'react'
+import { QrCodeModal } from '../../components/QrCodeModal'
 import { View, Text, Pressable, Alert, StyleSheet } from 'react-native'
 import { FlashList } from '@shopify/flash-list'
 import { Ionicons } from '@expo/vector-icons'
@@ -12,12 +18,15 @@ import { useContactsStore, type Contact } from '../../store/contacts'
 // were added); tapping a contact opens the chat directly, carrying the
 // saved key material the same way a search result does.
 export default function ContactsScreen() {
+  const { s, colors } = useStyles()
+  const [qrVisible, setQrVisible] = useState(false)
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const contacts = useContactsStore(s => s.contacts)
+  const account = useProfileStore(s => s.fingerprint)
+  const contacts = useContactsStore(s => s.myFingerprint === account ? s.contacts : null)
   const removeContact = useContactsStore(s => s.removeContact)
 
-  const list = Object.values(contacts).sort((a, b) => {
+  const list = Object.values(contacts ?? {}).sort((a, b) => {
     const nameA = a.peerUsername ?? a.peerFingerprint
     const nameB = b.peerUsername ?? b.peerFingerprint
     return nameA.localeCompare(nameB)
@@ -39,23 +48,44 @@ export default function ContactsScreen() {
     const name = contact.peerUsername ? `@${contact.peerUsername}` : contact.peerFingerprint
     Alert.alert('Удалить контакт', `${name} исчезнет из списка. Переписка не удалится.`, [
       { text: 'Отмена', style: 'cancel' },
-      { text: 'Удалить', style: 'destructive', onPress: () => removeContact(contact.peerId) },
+      { text: 'Удалить', style: 'destructive', onPress: () => {
+        if (useContactsStore.getState().myFingerprint === account && useProfileStore.getState().fingerprint === account) {
+          removeContact(contact.peerId)
+        }
+      } },
     ])
   }
+
+  if (hasNativeHome) return (
+    <View style={[s.root, { paddingTop: insets.top }]}>
+      <NativeHome page="contacts" rows={contactRows(list)} onAction={(action, id) => {
+        if (action === 'qr') return setQrVisible(true)
+        const contact = contacts?.[id]
+        if (!contact) return
+        if (action === 'contact') openContact(contact)
+        if (action === 'remove') confirmRemove(contact)
+      }} />
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
+    </View>
+  )
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
         <Text style={s.title}>Контакты</Text>
+        <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityLabel="Мой QR-код и сканер" accessibilityRole="button">
+          <Ionicons name="qr-code-outline" size={23} color={colors.accent} />
+        </Pressable>
       </View>
+      <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
 
       {list.length === 0 ? (
         <View style={s.empty}>
-          <Ionicons name="person-add-outline" size={56} color="#27272a" />
-          <Text style={s.emptyText}>Сохранённые контакты появятся здесь</Text>
-          <Text style={s.emptyHint}>
-            Откройте «Чаты» и отсканируйте QR-код, вставьте ссылку или найдите собеседника по точному @имени.
-          </Text>
+          <Ionicons name="person-add-outline" size={48} color={colors.muted} />
+          <Text style={s.emptyText}>Пока нет контактов</Text>
+          <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityRole="button">
+            <Text style={s.action}>Добавить по QR-коду</Text>
+          </Pressable>
         </View>
       ) : (
         <FlashList
@@ -74,7 +104,7 @@ export default function ContactsScreen() {
                 </Text>
                 <Text style={s.rowSubtitle} numberOfLines={1}>{item.peerFingerprint}</Text>
               </View>
-              <Ionicons name="chatbubble-outline" size={20} color="#2f7bff" />
+              <Ionicons name="chatbubble-outline" size={20} color={colors.accent} />
             </Pressable>
           )}
           contentContainerStyle={{ paddingBottom: insets.bottom + 90 }}
@@ -84,21 +114,21 @@ export default function ContactsScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000000' },
-  header: { paddingHorizontal: 20, paddingVertical: 16 },
-  title:  { color: '#ffffff', fontSize: 28, fontWeight: '800' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
+  title:  { color: colors.text, fontSize: 28, fontWeight: '700' },
 
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 10,
   },
-  rowPressed:  { backgroundColor: '#1a1a1e' },
+  rowPressed:  { backgroundColor: colors.card },
   rowText:     { flex: 1, gap: 2 },
-  rowTitle:    { color: '#fff', fontSize: 16, fontWeight: '600' },
-  rowSubtitle: { color: '#52525b', fontSize: 13, fontVariant: ['tabular-nums'] },
+  rowTitle:    { color: colors.text, fontSize: 16, fontWeight: '600' },
+  rowSubtitle: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
 
   empty:     { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32, paddingTop: 40 },
-  emptyText: { color: '#a1a1aa', fontSize: 16, textAlign: 'center' },
-  emptyHint: { color: '#52525b', fontSize: 13, textAlign: 'center', lineHeight: 18 },
-})
+  emptyText: { color: colors.text, fontSize: 20, fontWeight: '600', textAlign: 'center' },
+  action: { color: colors.accent, fontSize: 17, fontWeight: '500', paddingVertical: 10 },
+}))

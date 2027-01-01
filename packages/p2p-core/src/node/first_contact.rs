@@ -125,6 +125,68 @@ async fn first_encrypted_message_over_a_reserved_circuit() {
     exchange(alice, bob, alice_id, bob_id, keys).await;
 }
 
+async fn wait_mode(control: &bootstrap::NetworkControl, enabled: bool) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while control.volunteer_status().enabled != enabled {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn three_clients_exchange_after_consent_then_revoke_without_an_operator() {
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let db = dirs[0].path().join("ledger.redb");
+    let mut helper = P2pNode::spawn_network([47; 32], db.clone(),
+        crate::NetworkConfig { mdns: false, ..Default::default() }).unwrap();
+    let control = helper.network();
+    assert!(!control.volunteer_status().requested);
+    let id = helper.local_peer_id();
+    let addr = wait_for(&mut helper, "direct address", |event| match event {
+        P2pEvent::ListeningOn(a) if relay_endpoint(&a) && matches!(a.iter().last(), Some(Protocol::Tcp(_))) =>
+            Some(a.with_p2p(id).unwrap()),
+        _ => None
+    }).await;
+    let alice_id = IdentityKeyPair::generate(&mut OsRng);
+    let bob_id = IdentityKeyPair::generate(&mut OsRng);
+    // Neither endpoint listens. Neither knows the other's IP or address.
+    let mut bob = phone(&bob_id, dirs[1].path());
+    let keys = cards(&bob, &bob_id);
+    bob.network().set_bootstrap(vec![addr.clone()]).unwrap();
+    wait_for(&mut bob, "initial non-relay connection", |e| {
+        matches!(e, P2pEvent::PeerIdentified { peer, .. } if peer == id).then_some(())
+    }).await;
+    assert_eq!(control.volunteer_status().reservations, 0);
+    control.set_volunteer_relay(true).unwrap();
+    wait_mode(&control, true).await;
+    wait_for(&mut bob, "automatic reservation after opt-in", |e| {
+        matches!(e, P2pEvent::ListeningOn(a) if a.iter().any(|p| p == Protocol::P2pCircuit)).then_some(())
+    }).await;
+    wait_for(&mut bob, "address publication", |e| matches!(e, P2pEvent::AddressesAnnounced).then_some(())).await;
+    let mut alice = phone(&alice_id, dirs[2].path());
+    alice.network().set_bootstrap(vec![addr]).unwrap();
+    wait_for(&mut alice, "second reservation", |e| {
+        matches!(e, P2pEvent::ListeningOn(a) if a.iter().any(|p| p == Protocol::P2pCircuit)).then_some(())
+    }).await;
+    let peer = bob.local_peer_id();
+    alice.command(Command::Dial { peer, known_addresses: vec![] }).unwrap();
+    wait_for(&mut alice, "dial over volunteer", |e| {
+        matches!(e, P2pEvent::PeerConnected(p) if p == peer).then_some(())
+    }).await;
+    assert!(control.volunteer_status().reservations >= 2);
+    exchange(alice, bob, alice_id, bob_id, keys).await;
+    assert!(control.volunteer_status().accepted > 0);
+    control.set_volunteer_relay(false).unwrap();
+    wait_mode(&control, false).await;
+    assert_eq!(control.volunteer_status().reservations, 0);
+    assert_eq!(helper.local_peer_id(), id);
+    helper.command(Command::Shutdown).unwrap();
+    while helper.next_event().await.is_some() {}
+    let restarted = P2pNode::spawn([47; 32], db).unwrap();
+    assert!(!restarted.network().volunteer_status().requested);
+    restarted.command(Command::Shutdown).unwrap();
+}
+
 #[tokio::test]
 async fn wss_fallback_validates_tls_and_delivers_encrypted_first_contact() {
     use libp2p::websocket::tls;

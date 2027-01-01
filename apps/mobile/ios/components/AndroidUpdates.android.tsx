@@ -1,7 +1,7 @@
+import { themedStyles } from '../store/appearance'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, DeviceEventEmitter, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native'
 import { requireNativeModule } from 'expo-modules-core'
-import { Ionicons } from '@expo/vector-icons'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SettingsRow } from './SettingsRow'
 
@@ -21,15 +21,13 @@ const version = native.version()
 
 export function UpdatesRow() {
   return (
-    <SettingsRow onPress={() => DeviceEventEmitter.emit(OPEN)}>
-      <View style={s.icon}><Ionicons name="cloud-download-outline" size={18} color="white" /></View>
-      <Text style={s.label}>Обновления</Text>
-      <Ionicons name="chevron-forward" size={16} color="#79797f" />
-    </SettingsRow>
+    <SettingsRow title="Обновления" color="#269961" icon="cloud-download"
+      separator onPress={() => DeviceEventEmitter.emit(OPEN)} />
   )
 }
 
 export function AndroidUpdates() {
+  const { s } = useStyles()
   const [visible, show] = useState(false)
   const [auto, setAuto] = useState(true)
   const [phase, setPhase] = useState<Phase>('idle')
@@ -170,19 +168,18 @@ export function AndroidUpdates() {
   )
 }
 
-const s = StyleSheet.create({
-  icon: { backgroundColor: '#278358', borderRadius: 8, width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
-  label: { flex: 1, color: '#fff', fontSize: 17 },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  label: { flex: 1, color: colors.text, fontSize: 17 },
   shade: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000a', padding: 20 },
-  card: { width: '100%', maxWidth: 440, backgroundColor: '#1c1c1e', borderRadius: 24, padding: 22 },
-  title: { color: '#fff', fontSize: 21, fontWeight: '700' },
-  body: { color: '#fff', fontSize: 16, marginVertical: 18, lineHeight: 23 },
+  card: { width: '100%', maxWidth: 440, backgroundColor: colors.card, borderRadius: 24, padding: 22 },
+  title: { color: colors.text, fontSize: 21, fontWeight: '700' },
+  body: { color: colors.text, fontSize: 16, marginVertical: 18, lineHeight: 23 },
   line: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
-  note: { color: '#b0b0b8', fontSize: 14, marginTop: 8, lineHeight: 20 },
-  button: { marginTop: 20, backgroundColor: '#2167dc', padding: 15, borderRadius: 14 },
-  cta: { textAlign: 'center', color: '#fff', fontSize: 16, fontWeight: '600' },
+  note: { color: colors.secondary, fontSize: 14, marginTop: 8, lineHeight: 20 },
+  button: { marginTop: 20, backgroundColor: colors.primary, padding: 15, borderRadius: 14 },
+  cta: { textAlign: 'center', color: colors.onAccent, fontSize: 16, fontWeight: '600' },
   close: { paddingTop: 17, paddingBottom: 4 },
-  link: { color: '#77adff', textAlign: 'center', fontSize: 16 },
-  track: { height: 5, borderRadius: 3, backgroundColor: '#444450', overflow: 'hidden' },
-  bar: { height: 5, backgroundColor: '#438cff' },
-})
+  link: { color: colors.accent, textAlign: 'center', fontSize: 16 },
+  track: { height: 5, borderRadius: 3, backgroundColor: colors.separator, overflow: 'hidden' },
+  bar: { height: 5, backgroundColor: colors.accent },
+}))

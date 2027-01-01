@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useEffect, useState } from 'react'
 import {
   View, Text, Pressable, ScrollView, ActivityIndicator, StyleSheet,
@@ -9,6 +10,7 @@ import { generateRecoveryPhrase, setIdentityFromWords } from '../../modules/spir
 import { useProfileStore } from '../../store/profile'
 
 export default function CreateAccountScreen() {
+  const { s, colors } = useStyles()
   const router    = useRouter()
   const insets    = useSafeAreaInsets()
   const bootstrap = useProfileStore(s => s.bootstrap)
@@ -56,7 +58,7 @@ export default function CreateAccountScreen() {
       </Text>
 
       <View style={s.warningBox}>
-        <Ionicons name="warning" size={18} color="#f59e0b" />
+        <Ionicons name="warning" size={18} color={colors.warning} />
         <Text style={s.warningText}>
           Если ты потеряешь и фразу, и это устройство — аккаунт нельзя будет восстановить.
         </Text>
@@ -79,7 +81,7 @@ export default function CreateAccountScreen() {
 
       <Pressable style={s.confirmRow} onPress={() => setConfirmed(c => !c)}>
         <View style={[s.checkbox, confirmed && s.checkboxChecked]}>
-          {confirmed ? <Ionicons name="checkmark" size={14} color="#fff" /> : null}
+          {confirmed ? <Ionicons name="checkmark" size={14} color={colors.onAccent} /> : null}
         </View>
         <Text style={s.confirmText}>Я записал фразу в надёжном месте</Text>
       </Pressable>
@@ -90,7 +92,7 @@ export default function CreateAccountScreen() {
         disabled={!confirmed || creating}
       >
         {creating
-          ? <ActivityIndicator color="#fff" />
+          ? <ActivityIndicator color={colors.onAccent} />
           : <Text style={s.btnText}>Продолжить</Text>
         }
       </Pressable>
@@ -98,41 +100,41 @@ export default function CreateAccountScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
-  title:    { color: '#ffffff', fontSize: 26, fontWeight: '700', marginBottom: 10 },
-  subtitle: { color: '#71717a', fontSize: 14, lineHeight: 20, marginBottom: 16 },
+  title:    { color: colors.text, fontSize: 26, fontWeight: '700', marginBottom: 10 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginBottom: 16 },
 
   warningBox: {
     flexDirection: 'row', gap: 10, alignItems: 'flex-start',
     backgroundColor: 'rgba(245,158,11,0.12)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.4)',
     borderRadius: 12, padding: 12, marginBottom: 20,
   },
-  warningText: { flex: 1, color: '#f59e0b', fontSize: 13, lineHeight: 18 },
+  warningText: { flex: 1, color: colors.warning, fontSize: 13, lineHeight: 18 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 20 },
   wordCell: {
     width: '47%', flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272a',
+    backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.separator,
     borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12,
   },
-  wordIndex: { color: '#52525b', fontSize: 13, width: 18 },
-  wordText:  { color: '#ffffff', fontSize: 15, fontWeight: '600' },
+  wordIndex: { color: colors.muted, fontSize: 13, width: 18 },
+  wordText:  { color: colors.text, fontSize: 15, fontWeight: '600' },
 
-  errorBox:  { backgroundColor: 'rgba(127,29,29,0.4)', borderRadius: 12, borderWidth: 1, borderColor: '#b91c1c', padding: 12, marginBottom: 16 },
-  errorText: { color: '#f87171', fontSize: 14 },
+  errorBox:  { backgroundColor: colors.errorPanel, borderRadius: 12, borderWidth: 1, borderColor: colors.danger, padding: 12, marginBottom: 16 },
+  errorText: { color: colors.danger, fontSize: 14 },
 
   confirmRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 24 },
   checkbox: {
-    width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: '#3f3f46',
+    width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: colors.separator,
     alignItems: 'center', justifyContent: 'center',
   },
-  checkboxChecked: { backgroundColor: '#2f7bff', borderColor: '#2f7bff' },
-  confirmText:     { color: '#d4d4d8', fontSize: 14, flex: 1 },
+  checkboxChecked: { backgroundColor: colors.primary, borderColor: colors.primary },
+  confirmText:     { color: colors.text, fontSize: 14, flex: 1 },
 
-  btn:         { borderRadius: 14, paddingVertical: 17, alignItems: 'center', backgroundColor: '#2f7bff' },
-  btnDisabled: { backgroundColor: '#1a3d7a' },
+  btn:         { borderRadius: 14, paddingVertical: 17, alignItems: 'center', backgroundColor: colors.primary },
+  btnDisabled: { backgroundColor: colors.disabled },
   btnPressed:  { opacity: 0.85 },
-  btnText:     { color: '#ffffff', fontWeight: '700', fontSize: 17 },
-})
+  btnText:     { color: colors.onAccent, fontWeight: '700', fontSize: 17 },
+}))

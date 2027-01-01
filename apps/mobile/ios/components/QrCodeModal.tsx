@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { useState, useRef, useEffect } from 'react'
 import {
   View, Modal, Pressable, Text, Share, StyleSheet, Dimensions, Alert, ActivityIndicator,
@@ -36,6 +37,7 @@ type Props = {
 }
 
 export function QrCodeModal({ visible, onClose }: Props) {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const peerId = useProfileStore(s => s.peerId)
@@ -109,7 +111,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal backdropColor={colors.background} visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[s.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 16 }]}>
 
         {scanning ? (
@@ -129,7 +131,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
             </Svg>
             <View style={s.topBar}>
               <Pressable onPress={() => setScanning(false)}>
-                <GlassView style={s.pill} glassEffectStyle="regular" isInteractive colorScheme="dark">
+                <GlassView style={s.pill} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
                   <Text style={s.pillLabel}>Отмена</Text>
                 </GlassView>
               </Pressable>
@@ -142,7 +144,7 @@ export function QrCodeModal({ visible, onClose }: Props) {
           <>
             <View style={s.topBar}>
               <Pressable onPress={onClose}>
-                <GlassView style={s.pill} glassEffectStyle="regular" isInteractive colorScheme="dark">
+                <GlassView style={s.pill} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
                   <Text style={s.pillLabel}>Закрыть</Text>
                 </GlassView>
               </Pressable>
@@ -160,14 +162,14 @@ export function QrCodeModal({ visible, onClose }: Props) {
                   backgroundColor="white"
                   color="black"
                 />
-              </View> : waiting ? <ActivityIndicator size="large" color="#77adff" /> : null}
+              </View> : waiting ? <ActivityIndicator size="large" color={colors.accent} /> : null}
               <Text style={s.shareHint}>{via
-                ? 'Интернет-QR готов. В коде есть адрес ретранслятора. Оставьте приложение открытым.'
-                : waiting ? 'Ждём адрес ретранслятора. Интернет-QR появится автоматически.'
-                  : internet ? 'В этом коде только ключ. Для связи через разные сети дождитесь интернет-QR.'
-                  : 'В коде только ключ контакта. Для связи через LTE включите обнаружение через интернет.'}</Text>
+                ? 'Код для связи через интернет готов. Оставьте приложение открытым.'
+                : waiting ? 'Готовим код для связи через интернет…'
+                  : internet ? 'Пока можно добавить контакт. Код для связи через интернет появится автоматически.'
+                  : 'Этот код добавляет контакт. Для связи из разных сетей включите обнаружение через интернет.'}</Text>
               {waiting && <Pressable hitSlop={6} onPress={() => setKeyOnly(true)}>
-                <Text style={s.pillLabel}>Показать только ключ</Text>
+                <Text style={s.pillLabel}>Показать код контакта</Text>
               </Pressable>}
               {!via && (
                 <Pressable hitSlop={8} onPress={() => { onClose(); router.push('/settings/network') }}>
@@ -178,14 +180,14 @@ export function QrCodeModal({ visible, onClose }: Props) {
 
             <View style={s.toolbar}>
               <Pressable style={s.toolItem} onPress={handleScan}>
-                <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-                  <Ionicons name="scan-outline" size={26} color="#fff" />
+                <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+                  <Ionicons name="scan-outline" size={26} color={colors.text} />
                 </GlassView>
                 <Text style={s.toolLabel}>Сканировать</Text>
               </Pressable>
               <Pressable style={[s.toolItem, !link && { opacity: 0.4 }]} disabled={!link} onPress={handleShare}>
-                <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-                  <Ionicons name="share-outline" size={26} color="#fff" />
+                <GlassView style={s.toolBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+                  <Ionicons name="share-outline" size={26} color={colors.text} />
                 </GlassView>
                 <Text style={s.toolLabel}>Поделиться</Text>
               </Pressable>
@@ -198,26 +200,26 @@ export function QrCodeModal({ visible, onClose }: Props) {
   )
 }
 
-const s = StyleSheet.create({
-  root:    { flex: 1, backgroundColor: '#111114' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:    { flex: 1, backgroundColor: colors.panel },
   topBar:  { paddingHorizontal: 16 },
   pill:    {
     height: BTN_H, paddingHorizontal: 16, borderRadius: BTN_H / 2,
     alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start',
   },
-  pillLabel: { color: '#fff', fontSize: 17, fontWeight: '500' },
+  pillLabel: { color: colors.text, fontSize: 17, fontWeight: '500' },
 
   content:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  name:     { color: '#fff', fontSize: 22, fontWeight: '600', marginTop: 12 },
-  handle:   { color: 'rgba(255,255,255,0.5)', fontSize: 15 },
+  name:     { color: colors.text, fontSize: 22, fontWeight: '600', marginTop: 12 },
+  handle:   { color: colors.secondary, fontSize: 15 },
 
-  shareHint: { fontSize: 14, color: '#b8b8c2', lineHeight: 19, textAlign: 'center', paddingHorizontal: 32, marginTop: 8 },
+  shareHint: { fontSize: 14, color: colors.secondary, lineHeight: 19, textAlign: 'center', paddingHorizontal: 32, marginTop: 8 },
   qrCard:   { marginTop: 12, backgroundColor: '#fff', borderRadius: 20, padding: 16 },
 
   toolbar:   { flexDirection: 'row', justifyContent: 'center', gap: 56, paddingTop: 16, paddingBottom: 8 },
   toolItem:  { alignItems: 'center', gap: 8 },
   toolBtn:   { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
-  toolLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
+  toolLabel: { color: colors.secondary, fontSize: 12 },
 
-  scanHint:  { position: 'absolute', left: 0, right: 0, textAlign: 'center', color: '#fff', fontSize: 15, fontWeight: '500' },
-})
+  scanHint:  { position: 'absolute', left: 0, right: 0, textAlign: 'center', color: colors.onAccent, fontSize: 15, fontWeight: '500' },
+}))

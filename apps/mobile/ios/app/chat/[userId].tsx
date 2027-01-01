@@ -1,6 +1,8 @@
+import { entryProblem } from '../../utils/connectivity'
+import { themedStyles } from '../../store/appearance'
 import { useCallback, useEffect, useState } from 'react'
 import {
-  View, Text, FlatList, Pressable, Alert,
+  View, Text, Pressable, Alert,
   KeyboardAvoidingView, Platform, StyleSheet,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -10,15 +12,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { allowsDirectDelivery } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork } from '../../store/network'
 import { PeerAvatar } from '../../components/PeerAvatar'
-import { MessageBubble } from '../../components/MessageBubble'
+import { MessageList } from '../../components/MessageList'
 import { ChatInputBar } from '../../components/ChatInputBar'
 import { useMediaAttach } from '../../hooks/useMediaAttach'
 import { useContactsStore } from '../../store/contacts'
 import { useChatStore, type ChatMessage, type PeerInfo } from '../../store/chat'
 
 const BTN_H = 44
+const EMPTY_MESSAGES: ChatMessage[] = []
 
 export default function ChatScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const params = useLocalSearchParams<{
@@ -42,11 +46,12 @@ export default function ChatScreen() {
   const sendVoice = useChatStore(s => s.sendVoice)
   const sendMedia = useChatStore(s => s.sendMedia)
   const deleteMessage = useChatStore(s => s.deleteMessage)
-  const messages = useChatStore(s => s.messages[peerId] ?? [])
+  const messages = useChatStore(s => s.messages[peerId] ?? EMPTY_MESSAGES)
 
   const [ready, setReady] = useState(false)
   const [directAllowed, setDirectAllowed] = useState(false)
   const connected = useAccountNetwork(s => s.connectedPeers.includes(peerId))
+  const entry = useAccountNetwork(entryProblem)
   const discoverable = useAccountNetwork(s => s.internetEnabled)
   useFocusEffect(useCallback(() => {
     setDirectAllowed(allowsDirectDelivery())
@@ -80,12 +85,12 @@ export default function ChatScreen() {
     sendMedia(peerId, m.fileUri, m.mime, m.filename, m.durationMs),
   )
 
-  function confirmDeleteMessage(msg: ChatMessage) {
+  const confirmDeleteMessage = useCallback((msg: ChatMessage) => {
     Alert.alert('Удалить сообщение?', 'Оно удалится только на этом устройстве.', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Удалить', style: 'destructive', onPress: () => deleteMessage(peerId, msg.localId) },
     ])
-  }
+  }, [deleteMessage, peerId])
 
   return (
     <KeyboardAvoidingView
@@ -96,8 +101,8 @@ export default function ChatScreen() {
       {/* Header */}
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
         <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/messages')} style={s.backOverlay}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Pressable style={s.headerCenter} onPress={openProfile}>
@@ -110,37 +115,20 @@ export default function ChatScreen() {
         </View>
       </View>
 
-      <FlatList
-        data={[...messages].reverse()}
-        inverted
-        keyExtractor={m => m.localId}
-        renderItem={({ item }: { item: ChatMessage }) => (
-          <MessageBubble msg={item} onLongPress={confirmDeleteMessage} />
-        )}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingVertical: 10 }}
-        ListEmptyComponent={
-          ready ? (
-            <View style={s.emptyChat}>
-              <Text style={s.emptyText}>Нет сообщений. Напишите первым!</Text>
-            </View>
-          ) : null
-        }
-      />
+      <MessageList key={peerId} messages={messages} ready={ready} onLongPress={confirmDeleteMessage} />
 
-      {ready && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
+      {ready && (!request || contact) && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
-          <Text style={s.noticeText}>Для первого сообщения разрешите прямую доставку в настройках конфиденциальности. Собеседник должен быть в сети.</Text>
-          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+          <Text style={s.noticeText}>Чтобы начать чат, разрешите прямую доставку.</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.accent} />
         </Pressable>
       )}
-      {ready && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
+      {ready && (!request || contact) && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/network')} accessibilityRole="button">
-          <Text style={s.noticeText}>{discoverable
-            ? 'Нет связи с устройством. Оставьте SpiritChat открытым на обоих телефонах и проверьте маршрут в разделе «Сеть».'
-            : 'Устройство не подключено. Для разных сетей включите обнаружение через интернет на обоих телефонах.'}</Text>
-          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+          <Text style={s.noticeText}>{entry ? 'Нет соединения с сетью Spirit. Настроить подключение' : discoverable
+            ? 'Пока нет связи с собеседником. Проверить подключение'
+            : 'Для связи из разных сетей включите обнаружение через интернет.'}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.accent} />
         </Pressable>
       )}
       <View style={{ paddingBottom: insets.bottom + 6 }}>
@@ -150,7 +138,7 @@ export default function ChatScreen() {
             style={{ padding: 16, alignItems: 'center' }}
             onPress={() => useChatStore.getState().acceptRequest(peerId).catch(() => Alert.alert('Не удалось сохранить решение', 'Попробуйте ещё раз.'))}
           >
-            <Text style={{ color: '#4592FF', fontSize: 17, fontWeight: '600' }}>Принять запрос</Text>
+            <Text style={{ color: colors.accent, fontSize: 17, fontWeight: '600' }}>Принять запрос</Text>
           </Pressable>
         ) : ready && <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />}
       </View>
@@ -158,13 +146,13 @@ export default function ChatScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
 
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 12, paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
   backOverlay: {},
   backBtn: {
@@ -172,11 +160,9 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   headerCenter: { flex: 1, alignItems: 'center' },
-  headerTitle:  { color: '#fff', fontSize: 17, fontWeight: '600' },
+  headerTitle:  { color: colors.text, fontSize: 17, fontWeight: '600' },
   headerRight:  { width: BTN_H, alignItems: 'flex-end' },
 
-  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 8, padding: 12, gap: 6, backgroundColor: '#122039', borderRadius: 14 },
-  noticeText: { flex: 1, color: '#bad7ff', fontSize: 14, lineHeight: 19 },
-  emptyChat: { transform: [{ scaleY: -1 }], alignItems: 'center', paddingTop: 60 },
-  emptyText: { color: '#52525b', fontSize: 15 },
-})
+  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 6, backgroundColor: colors.notice, borderRadius: 14 },
+  noticeText: { flex: 1, color: colors.accent, fontSize: 14, lineHeight: 19 },
+}))
