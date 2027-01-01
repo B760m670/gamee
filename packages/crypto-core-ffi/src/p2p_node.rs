@@ -153,6 +153,11 @@ impl FfiP2pNode {
         Ok(())
     }
 
+    pub fn link_exchange(&self, response: String, stop: bool) -> FfiResult<String> {
+        if self.command_tx.is_closed() { return Err(ledger_err("node stopped")); }
+        Ok(self.network.link_exchange(&response, stop)?)
+    }
+
     pub fn set_public_directory(&self, text: String) -> FfiResult<u32> {
         Ok(self.network.set_public_directory(&text)?)
     }

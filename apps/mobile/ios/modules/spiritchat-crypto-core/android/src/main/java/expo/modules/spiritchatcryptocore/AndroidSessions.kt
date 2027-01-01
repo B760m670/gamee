@@ -65,6 +65,9 @@ internal class AndroidSessions(
     val chat: ChatEngine
     private var mining = false
     private var mixing = false
+    var linkEnabled: Boolean
+      get() = preferences.getBoolean("link.$peer", false)
+      set(value) { preferences.edit().putBoolean("link.$peer", value).apply() }
     val internet get() = preferences.getBoolean("internet.$peer", false)
 
     init {
@@ -83,7 +86,10 @@ internal class AndroidSessions(
 
     fun configure(enabled: Boolean, name: String) {
       node.configureInternet(enabled, name.ifBlank { null })
-      if (!enabled) node.setPublicDirectory("")
+      if (!enabled) {
+        linkEnabled = false
+        node.setPublicDirectory("")
+      }
       preferences.edit().putBoolean("internet.$peer", enabled).apply()
     }
 
@@ -171,7 +177,7 @@ internal class AndroidSessions(
     errors.remove(slot)
     if (peer != null) {
       secrets.delete("chat-$peer")
-      preferences.edit().remove("internet.$peer").apply()
+      preferences.edit().remove("internet.$peer").remove("link.$peer").apply()
       home(peer).deleteRecursively()
     }
     IdentitySession.removeSlot(slot)

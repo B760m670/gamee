@@ -5,6 +5,9 @@ edition = "2021"
 description = "Independent libp2p network, scoped Kademlia, relay and data services"
 
 [dependencies]
+base64 = "0.22"
+serde_json = "1"
+tokio-util = { version = "0.7", features = ["compat"] }
 # Keep key decoding compatible with previously configured peers.
 libp2p = { version = "0.56", features = ["tcp", "quic", "websocket", "ping", "dns", "noise", "yamux", "kad", "mdns", "identify", "relay", "dcutr", "request-response", "gossipsub", "cbor", "macros", "tokio", "rsa"] }
 spiritchat-ledger-core = { path = "../ledger-core" }

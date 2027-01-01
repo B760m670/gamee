@@ -10,6 +10,7 @@ mod error;
 mod event;
 mod identity;
 mod ledger;
+mod link;
 mod mailbox;
 mod mailbox_dht;
 mod mix;

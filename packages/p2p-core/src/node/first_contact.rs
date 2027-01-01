@@ -16,13 +16,14 @@ fn phone(identity: &IdentityKeyPair, dir: &Path) -> P2pNode {
 
 pub(super) fn phone_with_tls(identity: &IdentityKeyPair, dir: &Path, tls: Option<libp2p::websocket::tls::Config>) -> P2pNode {
     let seed = identity.to_bytes();
-    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false, false, tls).unwrap();
+    let peers = bootstrap::Peers::open(identity::peer_id_from_seed(&seed).unwrap(), &dir.join("ledger.redb"), vec![]).unwrap();
+    let mut swarm = build_swarm(identity::keypair_from_seed(&seed).unwrap(), false, false, tls, &peers.control).unwrap();
     swarm.behaviour_mut().mdns = None.into();
     let local_peer_id = *swarm.local_peer_id();
     let (secret, public) = mix::routing_keypair_from_seed(&seed);
     let (command_tx, commands) = mpsc::unbounded_channel();
     let (events, event_rx) = mpsc::unbounded_channel();
-    let peers = bootstrap::Peers::open(local_peer_id, &dir.join("ledger.redb"), vec![]).unwrap();
+
     let network = peers.control.clone();
     let task = tokio::spawn(run_event_loop(
         swarm, peers,
@@ -689,3 +690,5 @@ async fn internet_qr(with_hint: bool, stale: bool) {
     }
     task.abort();
 }
+
+mod https;

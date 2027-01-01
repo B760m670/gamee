@@ -246,7 +246,8 @@ impl P2pNode {
         let keypair = identity::keypair_from_seed(&identity_seed)?;
         let local_peer_id = keypair.public().to_peer_id();
         let (bind, tls) = listener.map(|l| (Some(l.bind), Some(l.tls))).unwrap_or_default();
-        let mut swarm = build_swarm(keypair, serve_circuits, mdns, tls)?;
+        let peers = bootstrap::Peers::open(local_peer_id, &ledger_data_dir, bootstrap_addresses)?;
+        let mut swarm = build_swarm(keypair, serve_circuits, mdns, tls, &peers.control)?;
         if let Some(addr) = bind {
             swarm.listen_on(addr).map_err(|e| P2pError::Listen { details: format!("WSS: {e:?}") })?;
         }
@@ -323,9 +324,7 @@ impl P2pNode {
             return Err(P2pError::Listen { details: listen_errors.join("; ") });
         }
 
-        let peers = bootstrap::Peers::open(local_peer_id, &ledger_data_dir, bootstrap_addresses)?;
         let network = peers.control.clone();
-
 
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -365,7 +364,7 @@ impl P2pNode {
 }
 
 fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool, mdns: bool,
-    tls: Option<libp2p::websocket::tls::Config>) -> Result<Swarm<Behaviour>> {
+    tls: Option<libp2p::websocket::tls::Config>, control: &bootstrap::NetworkControl) -> Result<Swarm<Behaviour>> {
     use libp2p::Transport;
     let mut ws = libp2p::websocket::Config::new(tcp::tokio::Transport::new(tcp::Config::default()));
     ws.set_max_redirects(0).set_max_data_size(1024 * 1024);
@@ -375,11 +374,18 @@ fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool, mdns: b
         .authenticate(noise::Config::new(&keypair).map_err(|e| P2pError::Setup(e.to_string()))?)
         .multiplex(yamux::Config::default())
         .boxed();
+    let wire = control.link.transport(&keypair)
+        .upgrade(libp2p::core::upgrade::Version::V1Lazy)
+        .authenticate(noise::Config::new(&keypair).map_err(|e| P2pError::Setup(e.to_string()))?)
+        .multiplex(yamux::Config::default())
+        .boxed();
     let swarm = libp2p::SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)
         .map_err(|err| P2pError::Setup(err.to_string()))?
         .with_quic()
+        .with_other_transport(|_| wire)
+        .expect("infallible link transport construction")
         .with_other_transport(|_| wss)
         .expect("infallible WSS transport construction")
         // No external fallback resolver. Numeric transports work without DNS.
@@ -390,6 +396,9 @@ fn build_swarm(keypair: libp2p::identity::Keypair, serve_circuits: bool, mdns: b
         .with_behaviour(|key, relay| behaviour::build(key, relay, serve_circuits, mdns))
         .map_err(|err| P2pError::Setup(err.to_string()))?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(90)))
+        // A cold mobile HTTPS path needs several polling rounds for Noise
+        // and Yamux. The swarm deadline also covers all other transports.
+        .with_connection_timeout(Duration::from_secs(28))
         .build();
     Ok(swarm)
 }
@@ -812,6 +821,15 @@ async fn run_event_loop(
     let mut deferred_private_commands = std::collections::VecDeque::new();
     loop {
         tokio::select! {
+            _ = control.link.wake.notified() => {
+                use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
+                for (peer,port) in control.link.outgoing() {
+                    let opts = DialOpts::peer_id(peer).condition(PeerCondition::Disconnected)
+                        .addresses(vec![Multiaddr::empty().with(Protocol::Memory(port))]);
+                    let opts = if local_peer_id > peer { opts.override_role() } else { opts };
+                    if swarm.dial(opts.build()).is_err() { control.link.discard(port); }
+                }
+            }
             _ = control.relay_changed.notified(), if !operator => {
                 let on = control.volunteer_status().requested;
                 if on == swarm.behaviour().circuit_relay.enabled() { continue; }
@@ -868,6 +886,10 @@ async fn run_event_loop(
             command = commands.recv() => {
                 let Some(command) = command else {break};
                 if matches!(command, Command::Shutdown) {break;}
+                if let Command::Dial{peer,..} = &command {
+                    if !swarm.is_connected(peer) {control.link.target(*peer);}
+                }
+                let update_link = matches!(command, Command::ConfigureInternet{..}|Command::FindInternetUsername{..});
                 if matches!(command, Command::AnnouncePublicRelay) {
                     advertise_relay = true;
                     if !private_dht_ready {continue}
@@ -877,6 +899,7 @@ async fn run_event_loop(
                     deferred_private_commands.push_back(command);
                 } else {
                     handle_command(&mut swarm, &mut chain_store, &mut pending, &mut local_blobs, &mut mempool, &mut mining, &known_mix_relays, &known_mix_routing_keys, local_peer_id, mix_public, &deposit_tx, &mut mix_dummy_traffic_active, &events, command);
+                    if update_link {pending.internet.update_link(&control, &chain_store, local_peer_id);}
                 }
             }
             swarm_event = swarm.select_next_some() => {
@@ -919,6 +942,7 @@ async fn run_event_loop(
                 }
                 let mut joined = false;
                 match &swarm_event {
+                    SwarmEvent::ConnectionEstablished {peer_id,..} => control.link.connected(*peer_id),
                     SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {peer_id, info, ..}))
                         if info.protocols.contains(&behaviour::PRIVATE_DHT_PROTOCOL) && swarm.is_connected(peer_id) => {
                             if let Some(a) = pending.outbound_addresses.get(peer_id).cloned() {
@@ -980,6 +1004,7 @@ async fn run_event_loop(
             }
             _ = internet_tick.tick(), if pending.internet.enabled => {
                 internet::maintain(&mut swarm, &mut pending, &chain_store, &own_listen_addresses, &events);
+                pending.internet.update_link(&control, &chain_store, local_peer_id);
             }
             _ = public_relay_discovery_interval.tick() => {
                 let can_originate = known_mix_relays.values().any(|peer| known_mix_routing_keys.contains_key(peer));
@@ -1448,7 +1473,10 @@ fn handle_swarm_event(
             if !endpoint.is_relayed() {
                 match endpoint {
                     libp2p::core::ConnectedPoint::Dialer { address, .. } => {
-                        pending.outbound_addresses.insert(peer_id, address);
+                        // Ephemeral HTTPS capabilities are never dialable IPs.
+                        if !matches!(address.iter().next(), Some(Protocol::Memory(_))) {
+                            pending.outbound_addresses.insert(peer_id, address);
+                        }
                     }
                     libp2p::core::ConnectedPoint::Listener { send_back_addr, .. } => {
                         pending.inbound_routes.insert(connection_id, send_back_addr);

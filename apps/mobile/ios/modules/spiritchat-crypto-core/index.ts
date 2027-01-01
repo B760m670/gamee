@@ -145,6 +145,9 @@ const NativeCryptoCore = requireNativeModule<
     p2pBootstrapPeers(peerId: string): string[]
     p2pSetBootstrapPeers(peerId: string, addresses: string[]): void
     p2pSetPublicDirectory(peerId: string, text: string): number
+    p2pLinkExchange(peerId: string, response: string, stop: boolean): string
+    p2pLinkEnabled(peerId: string): boolean
+    p2pSetLinkEnabled(peerId: string, enabled: boolean): void
     p2pInternetEnabled(): boolean
     p2pConfigureInternet(peerId: string, enabled: boolean, username: string): void
     p2pFindInternetUsername(peerId: string, username: string): void
@@ -401,6 +404,18 @@ export function bootstrapPeers(peerId: string): string[] {
 
 export function setBootstrapPeers(peerId: string, addresses: string[]) {
   NativeCryptoCore.p2pSetBootstrapPeers(peerId, addresses)
+}
+
+export function linkExchange(peerId: string, response: string, stop: boolean) {
+  return NativeCryptoCore.p2pLinkExchange(peerId, response, stop)
+}
+
+export function linkEnabled(peerId: string) {
+  return NativeCryptoCore.p2pLinkEnabled(peerId)
+}
+
+export function setLinkEnabled(peerId: string, enabled: boolean) {
+  NativeCryptoCore.p2pSetLinkEnabled(peerId, enabled)
 }
 
 export function setPublicDirectory(peerId: string, text: string) {
