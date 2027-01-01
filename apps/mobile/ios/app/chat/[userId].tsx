@@ -1,3 +1,5 @@
+import { entryProblem } from '../../utils/connectivity'
+import { themedStyles } from '../../store/appearance'
 import { useCallback, useEffect, useState } from 'react'
 import {
   View, Text, Pressable, Alert,
@@ -20,6 +22,7 @@ const BTN_H = 44
 const EMPTY_MESSAGES: ChatMessage[] = []
 
 export default function ChatScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const params = useLocalSearchParams<{
@@ -48,6 +51,7 @@ export default function ChatScreen() {
   const [ready, setReady] = useState(false)
   const [directAllowed, setDirectAllowed] = useState(false)
   const connected = useAccountNetwork(s => s.connectedPeers.includes(peerId))
+  const entry = useAccountNetwork(entryProblem)
   const discoverable = useAccountNetwork(s => s.internetEnabled)
   useFocusEffect(useCallback(() => {
     setDirectAllowed(allowsDirectDelivery())
@@ -97,8 +101,8 @@ export default function ChatScreen() {
       {/* Header */}
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
         <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/messages')} style={s.backOverlay}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Pressable style={s.headerCenter} onPress={openProfile}>
@@ -116,15 +120,15 @@ export default function ChatScreen() {
       {ready && (!request || contact) && !directAllowed && (messages.length === 0 || messages.every(m => m.outgoing && (m.status === 'queued' || m.status === 'sending'))) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/privacy')}>
           <Text style={s.noticeText}>Чтобы начать чат, разрешите прямую доставку.</Text>
-          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+          <Ionicons name="chevron-forward" size={16} color={colors.accent} />
         </Pressable>
       )}
       {ready && (!request || contact) && directAllowed && !connected && (messages.length === 0 || messages.some(m => m.outgoing && m.status === 'queued')) && (
         <Pressable style={s.notice} onPress={() => router.push('/settings/network')} accessibilityRole="button">
-          <Text style={s.noticeText}>{discoverable
+          <Text style={s.noticeText}>{entry ? 'Нет соединения с сетью Spirit. Настроить подключение' : discoverable
             ? 'Пока нет связи с собеседником. Проверить подключение'
             : 'Для связи из разных сетей включите обнаружение через интернет.'}</Text>
-          <Ionicons name="chevron-forward" size={16} color="#77adff" />
+          <Ionicons name="chevron-forward" size={16} color={colors.accent} />
         </Pressable>
       )}
       <View style={{ paddingBottom: insets.bottom + 6 }}>
@@ -134,7 +138,7 @@ export default function ChatScreen() {
             style={{ padding: 16, alignItems: 'center' }}
             onPress={() => useChatStore.getState().acceptRequest(peerId).catch(() => Alert.alert('Не удалось сохранить решение', 'Попробуйте ещё раз.'))}
           >
-            <Text style={{ color: '#4592FF', fontSize: 17, fontWeight: '600' }}>Принять запрос</Text>
+            <Text style={{ color: colors.accent, fontSize: 17, fontWeight: '600' }}>Принять запрос</Text>
           </Pressable>
         ) : ready && <ChatInputBar onSend={handleSend} onSendVoice={handleSendVoice} onAttach={handleAttach} />}
       </View>
@@ -142,13 +146,13 @@ export default function ChatScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
 
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 12, paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
   backOverlay: {},
   backBtn: {
@@ -156,9 +160,9 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   headerCenter: { flex: 1, alignItems: 'center' },
-  headerTitle:  { color: '#fff', fontSize: 17, fontWeight: '600' },
+  headerTitle:  { color: colors.text, fontSize: 17, fontWeight: '600' },
   headerRight:  { width: BTN_H, alignItems: 'flex-end' },
 
-  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 6, backgroundColor: '#141d2b', borderRadius: 14 },
-  noticeText: { flex: 1, color: '#bad7ff', fontSize: 14, lineHeight: 19 },
-})
+  notice: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 6, backgroundColor: colors.notice, borderRadius: 14 },
+  noticeText: { flex: 1, color: colors.accent, fontSize: 14, lineHeight: 19 },
+}))

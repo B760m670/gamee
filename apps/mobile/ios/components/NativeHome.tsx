@@ -11,7 +11,7 @@ interface Props {
   rows?: HomeRow[]
   profile?: {
     name: string; fingerprint: string; username: string; avatar: string
-    accounts: number; uploading: boolean; error: string
+    accounts: number; light: boolean; uploading: boolean; error: string
   }
   searching?: boolean
   resetToken?: number

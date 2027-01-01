@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useEffect, useState } from 'react'
 import {
   View, Text, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator,
@@ -14,6 +15,7 @@ const BTN_H = 44
 const MAX_ACCOUNTS = 3
 
 export default function AccountsScreen() {
+  const { s, colors } = useStyles()
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const { accounts, activeSlot, switchAccount, removeAccount } = useProfileStore(s => ({
@@ -91,8 +93,8 @@ export default function AccountsScreen() {
     <View style={s.root}>
       <View style={[s.btnOverlay, { top: insets.top + 10, left: 16 }]}>
         <Pressable onPress={() => router.back()}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
       </View>
@@ -118,13 +120,13 @@ export default function AccountsScreen() {
                     <Text style={s.rowFingerprint}>{a.fingerprint}</Text>
                   </View>
                   {busy ? (
-                    <ActivityIndicator color="#71717a" size="small" />
+                    <ActivityIndicator color={colors.muted} size="small" />
                   ) : isActive ? (
-                    <Ionicons name="checkmark-circle" size={22} color="#4ade80" />
+                    <Ionicons name="checkmark-circle" size={22} color={colors.success} />
                   ) : null}
                 </Pressable>
                 <Pressable onPress={() => handleRemove(a.slot)} disabled={busySlot !== null} hitSlop={8} style={s.removeBtn}>
-                  <Ionicons name="trash-outline" size={18} color="#ef4444" />
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
                 </Pressable>
               </View>
             )
@@ -136,7 +138,7 @@ export default function AccountsScreen() {
           onPress={handleAddAccount}
           disabled={busySlot !== null}
         >
-          <Ionicons name="add-circle-outline" size={18} color="#2f7bff" />
+          <Ionicons name="add-circle-outline" size={18} color={colors.accent} />
           <Text style={s.addText}>Добавить аккаунт</Text>
         </Pressable>
       </ScrollView>
@@ -144,32 +146,32 @@ export default function AccountsScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
-  title:    { color: '#fff', fontSize: 26, fontWeight: '700', marginBottom: 10 },
-  subtitle: { color: '#a0a0a7', fontSize: 14, lineHeight: 20, marginBottom: 24 },
+  title:    { color: colors.text, fontSize: 26, fontWeight: '700', marginBottom: 10 },
+  subtitle: { color: colors.secondary, fontSize: 14, lineHeight: 20, marginBottom: 24 },
 
-  group: { backgroundColor: '#111114', borderRadius: 16, overflow: 'hidden' },
+  group: { backgroundColor: colors.panel, borderRadius: 16, overflow: 'hidden' },
   row:   { flexDirection: 'row', alignItems: 'center' },
-  rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#27272a' },
+  rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
   rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
   rowText: { flex: 1 },
-  rowName:        { color: '#fff', fontSize: 16, fontWeight: '600', marginBottom: 2 },
-  rowFingerprint: { color: '#71717a', fontSize: 12, fontVariant: ['tabular-nums'] },
+  rowName:        { color: colors.text, fontSize: 16, fontWeight: '600', marginBottom: 2 },
+  rowFingerprint: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   removeBtn: { paddingHorizontal: 16, paddingVertical: 14 },
 
   addBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     marginTop: 20, paddingVertical: 14,
-    backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272a', borderRadius: 14,
+    backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.separator, borderRadius: 14,
   },
   addBtnPressed: { opacity: 0.7 },
-  addText: { color: '#2f7bff', fontSize: 15, fontWeight: '600' },
+  addText: { color: colors.accent, fontSize: 15, fontWeight: '600' },
 
   btnOverlay: { position: 'absolute', zIndex: 10 },
   backBtn: {
     width: BTN_H, height: BTN_H, borderRadius: BTN_H / 2,
     alignItems: 'center', justifyContent: 'center',
   },
-})
+}))

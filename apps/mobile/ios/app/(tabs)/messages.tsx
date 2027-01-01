@@ -1,12 +1,14 @@
+import { entryProblem, entryAdvice, searchRecovery } from '../../utils/connectivity'
+import { themedStyles } from '../../store/appearance'
 import { NativeHome, hasNativeHome, hasNativeDirectory } from '../../components/NativeHome'
 import { inboxRows, searchRows, type HomeRow } from '../../utils/homeRows'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   View, Text, TextInput, FlatList, Pressable,
-  ActivityIndicator, Keyboard, Alert, StyleSheet,
+  ActivityIndicator, AppState, Keyboard, Alert, StyleSheet,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { useRouter, useFocusEffect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { validateUsername } from '../../utils/username'
 import { linkKey, linkRoute } from '../../utils/contactLink'
@@ -43,6 +45,7 @@ const searchStages: Record<string, string> = {
 // covering it — see the bug report this replaced). A search field that's
 // simply always there has no equivalent failure mode.
 export default function ChatsScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const conversations = useChatStore(s => s.conversations)
@@ -103,9 +106,12 @@ export default function ChatsScreen() {
   const term = normalizeUsernameQuery(query)
 
   const discoverable = useAccountNetwork(s => s.internetEnabled)
+  const entry = useAccountNetwork(entryProblem)
+  const connected = useAccountNetwork(s => s.connectedPeers.length > 0)
   const search = useAccountNetwork(s => s.search)
   const stage = discoverable && search?.username === term ? search.stage : ''
   const checking = discoverable && ['waiting', 'looking', 'retrying', 'connecting', 'syncing'].includes(stage)
+  const showEntry = !!entry && !checking && !isContactLink && !validateUsername(term)
   const nativeSearch = hasNativeDirectory && active
   const ready = chatsReady && contactsReady && groupsReady
   const directory = useMemo<HomeRow[]>(() => {
@@ -115,12 +121,37 @@ export default function ChatsScreen() {
       term, account: multipleAccounts ? myFingerprint : '',
       link: isContactLink ? (key ? 'valid' : 'invalid') : null,
       matches: rawResults, self: isSelf, loading: searching, error, invalid: !!validateUsername(term),
-      checking, discoverable, synced: hasSynced, canSearch: !!myPeerId, stage, progress: searchStages[stage],
+      checking, discoverable, entry: showEntry ? { title: entry, hint: entryAdvice } : undefined, synced: hasSynced, canSearch: !!myPeerId, stage, progress: searchStages[stage],
     }, items, contacts, groupItems)
   }, [nativeSearch, ready, term, multipleAccounts, myFingerprint, isContactLink, key, rawResults,
-    isSelf, searching, error, checking, discoverable, hasSynced, myPeerId, stage, items, contacts, groupItems])
+    isSelf, searching, error, checking, discoverable, hasSynced, showEntry, entry, myPeerId, stage, items, contacts, groupItems])
   const latestTerm = useRef(term)
   latestTerm.current = term
+
+  const recovery = useRef<ReturnType<typeof searchRecovery> | null>(null)
+  const focused = useRef(false)
+  useFocusEffect(useCallback(() => {
+    focused.current = true
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') recovery.current = null
+    })
+    return () => { focused.current = false; recovery.current = null; sub.remove() }
+  }, []))
+  useEffect(() => {
+    const retrySearch = recovery.current
+    if (!retrySearch || !focused.current || AppState.currentState !== 'active') return
+    if (!retrySearch({ account: myFingerprint, peer: myPeerId, term, connected, enabled: discoverable,
+      found: rawResults.length > 0, stage }, Date.now())) return
+    recovery.current = null
+    if (useProfileStore.getState().fingerprint !== myFingerprint) return
+    try { findInternetUsername(myPeerId, term) }
+    catch { Alert.alert('Не удалось повторить поиск', 'Проверьте подключение в разделе «Сеть».') }
+  }, [myFingerprint, myPeerId, term, connected, discoverable, rawResults.length, stage])
+
+  function beginSearch() {
+    findInternetUsername(myPeerId, term)
+    recovery.current = searchRecovery(myFingerprint, myPeerId, term, Date.now())
+  }
 
   function submitSearch() {
     Keyboard.dismiss()
@@ -129,16 +160,16 @@ export default function ChatsScreen() {
     if (!discoverable) {
       confirmDiscovery(() => {
         const profile = useProfileStore.getState()
-        if (latestTerm.current !== term || profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
+        if (!focused.current || latestTerm.current !== term || profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
         try {
           configureInternet(myPeerId, true, profile.username)
           useNetworkStore.getState().setInternet(myFingerprint, true)
-          findInternetUsername(myPeerId, term)
+          beginSearch()
         } catch { Alert.alert('Подключаемся к сети', 'Повторите поиск чуть позже.') }
       })
       return
     }
-    try { findInternetUsername(myPeerId, term) }
+    try { beginSearch() }
     catch { Alert.alert('Не удалось начать поиск', 'Проверьте подключение в разделе «Сеть».') }
   }
 
@@ -245,29 +276,29 @@ export default function ChatsScreen() {
       <View style={s.header}>
         <Text style={s.title}>Чаты</Text>
         <Pressable onPress={() => setQrVisible(true)} hitSlop={8} accessibilityLabel="Мой QR-код и сканер" style={{ marginRight: 20 }}>
-          <Ionicons name="qr-code-outline" size={23} color="#2f7bff" />
+          <Ionicons name="qr-code-outline" size={23} color={colors.accent} />
         </Pressable>
         <Pressable onPress={openNewGroup} accessibilityRole="button" accessibilityLabel="Создать группу" hitSlop={8}>
-          <Ionicons name="people-circle-outline" size={26} color="#2f7bff" />
+          <Ionicons name="people-circle-outline" size={26} color={colors.accent} />
         </Pressable>
       </View>
 
       <View style={s.searchRow}>
-        <Ionicons name="search" size={19} color="#96969e" />
+        <Ionicons name="search" size={19} color={colors.muted} />
         <TextInput
           style={s.searchInput}
           value={query}
           onChangeText={setQuery}
           placeholder="@имя или ссылка SpiritChat"
           onSubmitEditing={submitSearch}
-          placeholderTextColor="#909098"
+          placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
         />
         {query.length > 0 ? (
           <Pressable onPress={() => setQuery('')} accessibilityLabel="Очистить поиск" hitSlop={8}>
-            <Ionicons name="close-circle" size={18} color="#52525b" />
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
       </View>
@@ -279,12 +310,12 @@ export default function ChatsScreen() {
           onPress={() => { Keyboard.dismiss(); setQuery(''); router.push('/requests') }}
           accessibilityRole="button"
         >
-          <Ionicons name="mail-unread-outline" size={24} color="#77adff" />
+          <Ionicons name="mail-unread-outline" size={24} color={colors.accent} />
           <View style={{ flex: 1 }}>
             <Text style={s.requestTitle}>Запросы на переписку</Text>
           </View>
           <View style={s.requestBadge}><Text style={s.requestBadgeText}>{requests.length}</Text></View>
-          <Ionicons name="chevron-forward" size={16} color="#a1a1aa" />
+          <Ionicons name="chevron-forward" size={16} color={colors.secondary} />
         </Pressable>
       )}
       {active && !hasNativeDirectory && multipleAccounts ? (
@@ -293,7 +324,7 @@ export default function ChatsScreen() {
       {active && !hasNativeDirectory ? (
         isContactLink ? (
           <View style={s.hint}>
-            <Ionicons name="link" size={38} color="#a1a1aa" />
+            <Ionicons name="link" size={38} color={colors.secondary} />
             {key ? (
               <Pressable onPress={inspectContact} hitSlop={12}>
                 <Text style={s.linkText}>Посмотреть контакт</Text>
@@ -302,13 +333,13 @@ export default function ChatsScreen() {
           </View>
         ) : term.length < 5 ? (
           <View style={s.hint}>
-            <Ionicons name="at" size={40} color="#27272a" />
+            <Ionicons name="at" size={40} color={colors.field} />
             <Text style={s.hintText}>Введите точное имя пользователя</Text>
             <Text style={s.hintSubtext}>Минимум 5 символов</Text>
           </View>
         ) : searching ? (
           <View style={s.hint}>
-            <ActivityIndicator color="#52525b" />
+            <ActivityIndicator color={colors.muted} />
           </View>
         ) : error ? (
           <View style={s.hint}>
@@ -316,7 +347,7 @@ export default function ChatsScreen() {
           </View>
         ) : isSelf ? (
           <View style={s.hint}>
-            <Ionicons name="person-circle-outline" size={40} color="#a1a1aa" />
+            <Ionicons name="person-circle-outline" size={40} color={colors.secondary} />
             <Text style={s.hintText}>@{term} — это вы</Text>
             {multipleAccounts ? (
               <Pressable onPress={() => router.push('/settings/accounts')} hitSlop={12}>
@@ -326,19 +357,19 @@ export default function ChatsScreen() {
           </View>
         ) : rawResults.length === 0 ? (
           <View style={s.hint}>
-            {checking ? <ActivityIndicator color="#4597ff" /> : <Ionicons name="search" size={36} color="#8e8e93" />}
+            {checking ? <ActivityIndicator color={colors.accent} /> : <Ionicons name="search" size={36} color={colors.muted} />}
             <Text style={s.hintText} accessibilityLiveRegion="polite">
-              {checking ? searchStages[stage] : `@${term} пока не найден`}
+              {checking ? searchStages[stage] : showEntry ? entry : `@${term} пока не найден`}
             </Text>
             {!checking && <>
               <Text style={s.hintSubtext}>
-                {discoverable ? searchStages[stage] ?? 'При поиске через интернет другие участники могут узнать, кого вы ищете.'
+                {showEntry ? entryAdvice : discoverable ? searchStages[stage] ?? 'При поиске через интернет другие участники могут узнать, кого вы ищете.'
                   : 'Проверьте имя или попробуйте поиск через интернет.'}
               </Text>
               <Pressable onPress={submitSearch} disabled={!myPeerId} hitSlop={6} accessibilityRole="button">
                 <Text style={s.linkText}>{discoverable ? 'Искать через интернет' : 'Включить поиск через интернет'}</Text>
               </Pressable>
-              {(stage === 'offline' || stage === 'unreachable') && <Pressable onPress={() => router.push('/settings/network')} hitSlop={8}>
+              {(showEntry || stage === 'offline' || stage === 'unreachable') && <Pressable onPress={() => router.push('/settings/network')} hitSlop={8}>
                 <Text style={s.linkText}>Проверить подключение</Text>
               </Pressable>}
             </>}
@@ -374,7 +405,7 @@ export default function ChatsScreen() {
                     onPress={() => openGroup(group.groupId)}
                   >
                     <View style={s.groupIcon}>
-                      <Ionicons name="people" size={22} color="#71717a" />
+                      <Ionicons name="people" size={22} color={colors.muted} />
                     </View>
                     <Text style={s.groupTitle} numberOfLines={1}>{group.name}</Text>
                   </Pressable>
@@ -385,11 +416,11 @@ export default function ChatsScreen() {
           }
           ListEmptyComponent={requests.length || groupItems.length ? null :
             <View style={s.empty}>
-              <Ionicons name="chatbubbles-outline" size={48} color="#8e8e93" />
+              <Ionicons name="chatbubbles-outline" size={48} color={colors.muted} />
               <Text style={s.emptyText}>Начните переписку</Text>
               <Text style={s.hintSubtext}>Найдите собеседника по имени или ссылке</Text>
               <Pressable onPress={() => setQrVisible(true)} accessibilityRole="button" style={s.qrAction}>
-                <Ionicons name="qr-code-outline" size={19} color="#59a4ff" />
+                <Ionicons name="qr-code-outline" size={19} color={colors.accent} />
                 <Text style={s.linkText}>Открыть QR-код</Text>
               </Pressable>
             </View>
@@ -400,53 +431,53 @@ export default function ChatsScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingVertical: 14,
   },
-  title:  { flex: 1, color: '#fff', fontSize: 28, fontWeight: '700' },
+  title:  { flex: 1, color: colors.text, fontSize: 28, fontWeight: '700' },
   list:   { flex: 1 },
 
   groupRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 8,
   },
-  groupRowPressed: { backgroundColor: '#1a1a1e' },
+  groupRowPressed: { backgroundColor: colors.card },
   groupIcon: {
-    width: 54, height: 54, borderRadius: 27, backgroundColor: '#1c1c1e',
+    width: 54, height: 54, borderRadius: 27, backgroundColor: colors.card,
     alignItems: 'center', justifyContent: 'center',
   },
-  requestTitle: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  requestTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
   requestBadge: {
     minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6,
-    backgroundColor: '#2f7bff', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
   },
-  requestBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  groupTitle: { flex: 1, color: '#fff', fontSize: 16, fontWeight: '600' },
+  requestBadgeText: { color: colors.onAccent, fontSize: 12, fontWeight: '700' },
+  groupTitle: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600' },
 
   searchRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 44,
-    backgroundColor: '#1c1c1e', borderRadius: 12,
+    backgroundColor: colors.card, borderRadius: 12,
   },
-  searchInput: { flex: 1, color: '#fff', fontSize: 16, height: '100%', padding: 0 },
-  account: { color: '#a1a1aa', fontSize: 13, fontVariant: ['tabular-nums'], marginHorizontal: 18, marginBottom: 8 },
+  searchInput: { flex: 1, color: colors.text, fontSize: 16, height: '100%', padding: 0 },
+  account: { color: colors.secondary, fontSize: 13, fontVariant: ['tabular-nums'], marginHorizontal: 18, marginBottom: 8 },
 
   empty:     { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 80 },
-  emptyText: { color: '#f2f2f7', fontSize: 20, fontWeight: '600' },
+  emptyText: { color: colors.text, fontSize: 20, fontWeight: '600' },
   qrAction: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44 },
 
   sectionHeader: {
-    color: '#a1a1aa', fontSize: 13, fontWeight: '600',
+    color: colors.secondary, fontSize: 13, fontWeight: '600',
     paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6,
     textTransform: 'uppercase',
   },
 
   hint:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 24 },
-  hintText:     { color: '#d4d4d8', fontSize: 15, textAlign: 'center' },
-  hintSubtext:  { color: '#a1a1aa', fontSize: 13, textAlign: 'center', lineHeight: 18 },
-  linkText:     { textAlign: 'center', color: '#549bff', fontSize: 17, fontWeight: '600' },
-  errorText:    { color: '#f87171', fontSize: 15 },
-})
+  hintText:     { color: colors.text, fontSize: 15, textAlign: 'center' },
+  hintSubtext:  { color: colors.secondary, fontSize: 13, textAlign: 'center', lineHeight: 18 },
+  linkText:     { textAlign: 'center', color: colors.accent, fontSize: 17, fontWeight: '600' },
+  errorText:    { color: colors.danger, fontSize: 15 },
+}))

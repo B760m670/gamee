@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useEffect, useState } from 'react'
 import { Alert, View, Text, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -13,6 +14,7 @@ const BTN_H = 44
 const EMPTY_MESSAGES: GroupMessage[] = []
 
 export default function GroupChatScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { groupId } = useLocalSearchParams<{ groupId: string }>()
@@ -46,8 +48,8 @@ export default function GroupChatScreen() {
     <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
       <View style={[s.header, { paddingTop: insets.top + 6 }]}>
         <Pressable onPress={() => router.back()} style={s.backOverlay}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Pressable style={s.headerCenter} onPress={() => router.push({ pathname: '/group/[groupId]/members', params: { groupId } })}>
@@ -70,13 +72,13 @@ export default function GroupChatScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   header: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 12, paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
   backOverlay: {},
   backBtn: {
@@ -84,8 +86,8 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   headerCenter:   { flex: 1, alignItems: 'center' },
-  headerTitle:    { color: '#fff', fontSize: 17, fontWeight: '600' },
-  headerSubtitle: { color: '#71717a', fontSize: 12, marginTop: 1 },
+  headerTitle:    { color: colors.text, fontSize: 17, fontWeight: '600' },
+  headerSubtitle: { color: colors.muted, fontSize: 12, marginTop: 1 },
   headerRight:    { width: BTN_H },
 
-})
+}))

@@ -1,3 +1,4 @@
+import { usePalette } from '../store/appearance'
 import { useEffect, useState } from 'react'
 import { View, ActivityIndicator } from 'react-native'
 import { useRouter } from 'expo-router'
@@ -5,6 +6,7 @@ import { useProfileStore } from '../store/profile'
 import { hasIdentity } from '../modules/spiritchat-crypto-core'
 
 export default function Index() {
+  const colors = usePalette()
   const router    = useRouter()
   const bootstrap = useProfileStore(s => s.bootstrap)
   const isReady   = useProfileStore(s => s.isReady)
@@ -27,8 +29,8 @@ export default function Index() {
   }, [checkedIdentity, isReady])
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' }}>
-      <ActivityIndicator color="#2f7bff" size="large" />
+    <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' }}>
+      <ActivityIndicator color={colors.accent} size="large" />
     </View>
   )
 }

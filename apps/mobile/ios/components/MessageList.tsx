@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { memo, useCallback, useLayoutEffect, useRef } from 'react'
 import { Platform, StyleSheet, Text, View, VirtualizedList, type ListRenderItemInfo } from 'react-native'
 import { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
@@ -42,6 +43,7 @@ function AnimatedTimeline(props: Props) {
 function Timeline({ messages, ready, onLongPress, latestStyle }: Props & {
   latestStyle?: ReturnType<typeof useAnimatedStyle>
 }) {
+  const { s } = useStyles()
   const renderItem = useCallback(({ item, index }: ListRenderItemInfo<ChatMessage>) => (
     <MessageBubble msg={item} onLongPress={onLongPress} arrivalStyle={index === 0 ? latestStyle : undefined} />
   ), [onLongPress, latestStyle])
@@ -70,8 +72,8 @@ function Timeline({ messages, ready, onLongPress, latestStyle }: Props & {
 // during input. Keep list virtualization without registering a worklet there.
 export const MessageList = memo<Props>(Platform.OS === 'ios' ? AnimatedTimeline : Timeline)
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   content: { paddingVertical: 10 },
   emptyChat: { alignItems: 'center', paddingTop: 60 },
-  emptyText: { color: '#96969e', fontSize: 15 },
-})
+  emptyText: { color: colors.muted, fontSize: 15 },
+}))

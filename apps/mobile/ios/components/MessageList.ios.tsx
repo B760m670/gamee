@@ -1,3 +1,4 @@
+import { usePalette } from '../store/appearance'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Alert, type NativeSyntheticEvent, type ViewProps } from 'react-native'
 import { requireNativeView, requireOptionalNativeModule, useEventListener } from 'expo'
@@ -29,6 +30,7 @@ function resolve(media: ChatMedia) {
 }
 
 function Timeline({ account, messages, ready, onLongPress }: Props & { account: string }) {
+  const colors = usePalette()
   const [start, setStart] = useState<number | null>(null)
   const previous = useRef(messages.at(-1)?.localId)
   useEffect(() => {
@@ -139,7 +141,7 @@ function Timeline({ account, messages, ready, onLongPress }: Props & { account: 
   return <>
     <Surface rows={page.rows} ready={ready} more={page.offset > 0} newer={page.newer}
       allowDelete={!!onLongPress} playing={voice} onMessageAction={handle}
-      style={{ flex: 1, backgroundColor: '#000' }} />
+      style={{ flex: 1, backgroundColor: colors.background }} />
     {viewing && <MediaViewer media={viewing} onClose={() => setViewing(null)} />}
   </>
 }

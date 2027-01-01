@@ -1,8 +1,10 @@
+import { themedStyles } from '../../store/appearance'
 import { View, Text, Pressable, StyleSheet } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export default function WelcomeScreen() {
+  const { s } = useStyles()
   const router = useRouter()
   const insets = useSafeAreaInsets()
 
@@ -33,20 +35,20 @@ export default function WelcomeScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:  { flex: 1, backgroundColor: '#000000', paddingHorizontal: 24, justifyContent: 'space-between' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:  { flex: 1, backgroundColor: colors.background, paddingHorizontal: 24, justifyContent: 'space-between' },
 
   titleBlock: { marginTop: 40 },
-  title:      { color: '#ffffff', fontSize: 34, fontWeight: '700', textAlign: 'center', marginBottom: 16 },
-  subtitle:   { color: '#a0a0a7', fontSize: 16, lineHeight: 22, textAlign: 'center' },
+  title:      { color: colors.text, fontSize: 34, fontWeight: '700', textAlign: 'center', marginBottom: 16 },
+  subtitle:   { color: colors.secondary, fontSize: 16, lineHeight: 22, textAlign: 'center' },
 
   buttons: { gap: 12 },
   btn:     { borderRadius: 20, paddingHorizontal: 12, paddingVertical: 17, alignItems: 'center' },
   btnPressed: { opacity: 0.8 },
 
-  btnPrimary:     { backgroundColor: '#2f7bff' },
-  btnPrimaryText: { color: '#ffffff', fontWeight: '700', fontSize: 17 },
+  btnPrimary:     { backgroundColor: colors.primary },
+  btnPrimaryText: { color: colors.onAccent, fontWeight: '700', fontSize: 17 },
 
-  btnSecondary:     { backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272a' },
-  btnSecondaryText: { textAlign: 'center', color: '#4597ff', fontWeight: '600', fontSize: 16 },
-})
+  btnSecondary:     { backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.separator },
+  btnSecondaryText: { textAlign: 'center', color: colors.accent, fontWeight: '600', fontSize: 16 },
+}))

@@ -33,6 +33,7 @@ function mount(blockOK = true) {
     'expo-router': { useRouter: () => ({ push: route => events.push('preview-' + route.params.userId),
       replace: route => events.push('open-' + route.params.userId) }), useFocusEffect: f => { blur = f() } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
+    '../store/appearance': { themedStyles: create => () => ({ s: create({}), colors: {} }) },
     '../components/NativeHome': { hasNativeDirectory: true }, '../utils/homeRows': { requestRows },
     '../modules/spiritchat-crypto-core': { fingerprint: () => account.native },
     '../store/profile': { useProfileStore: store(account) }, '../store/chat': { useChatStore: store(chat) },

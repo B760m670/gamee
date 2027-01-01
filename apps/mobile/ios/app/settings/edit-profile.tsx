@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useState } from 'react'
 import {
   View, Text, TextInput, Pressable, Alert,
@@ -17,6 +18,7 @@ const AVATAR_SIZE = 100
 const BTN_H       = 44
 
 export default function EditProfileScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router  = useRouter()
   const { displayName, bio, fingerprint, avatarLocalPath, username, accounts, setDisplayName, setBio, signOut } = useProfileStore(s => ({
@@ -80,7 +82,7 @@ export default function EditProfileScreen() {
       {/* Corner buttons — mounted with screen, GlassView initialises correctly */}
       <View style={[s.btnOverlay, { top: BTN_TOP, left: 16 }]}>
         <Pressable onPress={() => router.back()}>
-          <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme="dark">
+          <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
             <Text style={s.btnLabel}>Отмена</Text>
           </GlassView>
         </Pressable>
@@ -88,9 +90,9 @@ export default function EditProfileScreen() {
 
       <View style={[s.btnOverlay, { top: BTN_TOP, right: 16 }]}>
         <Pressable onPress={handleSave}>
-          <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme="dark">
+          <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
             {saving
-              ? <ActivityIndicator color="#fff" size="small" />
+              ? <ActivityIndicator color={colors.text} size="small" />
               : <Text style={s.btnLabelDone}>Готово</Text>
             }
           </GlassView>
@@ -111,8 +113,8 @@ export default function EditProfileScreen() {
             <Avatar uri={avatarLocalPath} size={AVATAR_SIZE} username={editName || '?'} />
             <View style={s.avatarOverlay}>
               {uploadingPhoto
-                ? <ActivityIndicator color="#fff" size="large" />
-                : <Ionicons name="camera" size={30} color="#fff" />
+                ? <ActivityIndicator color={colors.onAccent} size="large" />
+                : <Ionicons name="camera" size={30} color={colors.onAccent} />
               }
             </View>
           </Pressable>
@@ -138,7 +140,7 @@ export default function EditProfileScreen() {
               value={editName}
               onChangeText={setEditName}
               placeholder="Ваше имя"
-              placeholderTextColor="#3f3f46"
+              placeholderTextColor={colors.muted}
               maxLength={50}
               returnKeyType="next"
             />
@@ -192,7 +194,7 @@ export default function EditProfileScreen() {
               value={editBio}
               onChangeText={setEditBio}
               placeholder="Несколько слов о себе..."
-              placeholderTextColor="#3f3f46"
+              placeholderTextColor={colors.muted}
               multiline
               maxLength={200}
               scrollEnabled={false}
@@ -215,8 +217,8 @@ export default function EditProfileScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   profileSection: { alignItems: 'center', paddingTop: 8, paddingBottom: 8 },
   avatarOverlay: {
@@ -227,35 +229,35 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   profileTextWrap: { alignItems: 'center', marginTop: 14, minHeight: 20 },
-  choosePhoto: { color: '#2f7bff', fontSize: 15, fontWeight: '500', textAlign: 'center' },
+  choosePhoto: { color: colors.accent, fontSize: 15, fontWeight: '500', textAlign: 'center' },
 
-  errorBox:  { backgroundColor: 'rgba(127,29,29,0.4)', borderRadius: 12, borderWidth: 1, borderColor: '#b91c1c', padding: 12, marginBottom: 12 },
-  errorText: { color: '#f87171', fontSize: 14 },
+  errorBox:  { backgroundColor: colors.errorPanel, borderRadius: 12, borderWidth: 1, borderColor: colors.danger, padding: 12, marginBottom: 12 },
+  errorText: { color: colors.danger, fontSize: 14 },
 
   btnOverlay: { position: 'absolute', zIndex: 10 },
   pillShape: {
     height: BTN_H, paddingHorizontal: 12, borderRadius: BTN_H / 2,
     alignItems: 'center', justifyContent: 'center',
   },
-  btnLabel:     { color: '#fff', fontSize: 17, fontWeight: '500' },
-  btnLabelDone: { color: '#fff', fontSize: 17, fontWeight: '600' },
+  btnLabel:     { color: colors.text, fontSize: 17, fontWeight: '500' },
+  btnLabelDone: { color: colors.text, fontSize: 17, fontWeight: '600' },
 
-  group:       { backgroundColor: '#1c1c1e', borderRadius: 20, overflow: 'hidden' },
+  group:       { backgroundColor: colors.card, borderRadius: 20, overflow: 'hidden' },
   fieldRow:    { paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
-  fieldBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#27272a' },
-  fieldLabel:  { color: '#a1a1aa', fontSize: 12, fontWeight: '500' },
-  fieldInput:  { color: '#fff', fontSize: 16, paddingVertical: 2 },
+  fieldBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
+  fieldLabel:  { color: colors.secondary, fontSize: 12, fontWeight: '500' },
+  fieldInput:  { color: colors.text, fontSize: 16, paddingVertical: 2 },
 
-  fingerprintValue: { color: '#fff', fontSize: 15, fontVariant: ['tabular-nums'], marginTop: 2 },
-  fingerprintHint:  { color: '#a0a0a7', fontSize: 13, lineHeight: 18, marginTop: 8, marginHorizontal: 12 },
+  fingerprintValue: { color: colors.text, fontSize: 15, fontVariant: ['tabular-nums'], marginTop: 2 },
+  fingerprintHint:  { color: colors.secondary, fontSize: 13, lineHeight: 18, marginTop: 8, marginHorizontal: 12 },
 
   recoveryRow:        {},
-  recoveryRowPressed: { backgroundColor: '#1a1a1e' },
-  recoveryLabel:       { color: '#2f7bff', fontSize: 16, fontWeight: '500' },
-  usernameValue:       { color: '#fff', fontSize: 15, marginTop: 2 },
+  recoveryRowPressed: { backgroundColor: colors.card },
+  recoveryLabel:       { color: colors.accent, fontSize: 16, fontWeight: '500' },
+  usernameValue:       { color: colors.text, fontSize: 15, marginTop: 2 },
 
-  bioCount: { color: '#3f3f46', fontSize: 12, textAlign: 'right', marginTop: 4, marginRight: 4 },
+  bioCount: { color: colors.muted, fontSize: 12, textAlign: 'right', marginTop: 4, marginRight: 4 },
 
   signOutBtn:  { marginTop: 36, alignItems: 'center', paddingVertical: 14 },
-  signOutText: { color: '#ef4444', fontSize: 16, fontWeight: '500', textAlign: 'center' },
-})
+  signOutText: { color: colors.danger, fontSize: 16, fontWeight: '500', textAlign: 'center' },
+}))

@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useState } from 'react'
 import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -21,6 +22,7 @@ function formatBytesPerHour(bytes: number): string {
 }
 
 export default function PrivacyScreen() {
+  const { s, colors } = useStyles()
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const [mixRelayEnabled, setMixRelayEnabled] = useState(() => mixRelayParticipationEnabled())
@@ -43,8 +45,8 @@ export default function PrivacyScreen() {
       {/* Nav */}
       <View style={[s.nav, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={() => router.back()} style={s.backWrap} accessibilityLabel="Назад" accessibilityRole="button">
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Text style={s.navTitle}>Конфиденциальность</Text>
@@ -56,7 +58,7 @@ export default function PrivacyScreen() {
         <SettingsGroup>
           <SettingsRow title="Облачный пароль" icon="shield-checkmark" color="#8b5cf6"
             onPress={() => router.push('/settings/cloud-password')} />
-          <SettingsRow title="Заблокированные" icon="ban" color="#f04c48" separator
+          <SettingsRow title="Заблокированные" icon="ban" color={colors.danger} separator
             onPress={() => router.push('/settings/blocked')} />
         </SettingsGroup>
 
@@ -84,8 +86,8 @@ export default function PrivacyScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   nav: {
     flexDirection: 'row',
@@ -98,11 +100,11 @@ const s = StyleSheet.create({
     width: BTN_H, height: BTN_H, borderRadius: BTN_H / 2,
     alignItems: 'center', justifyContent: 'center',
   },
-  navTitle:  { flex: 1, color: '#fff', fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  navTitle:  { flex: 1, color: colors.text, fontSize: 17, fontWeight: '600', textAlign: 'center' },
   navSpacer: { width: BTN_H },
 
   content: { paddingHorizontal: 16, paddingTop: 20 },
 
   section: { marginTop: 24 },
-  hint: { marginTop: 8, marginHorizontal: 14, fontSize: 13, lineHeight: 18, color: '#a0a0a7' },
-})
+  hint: { marginTop: 8, marginHorizontal: 14, fontSize: 13, lineHeight: 18, color: colors.secondary },
+}))

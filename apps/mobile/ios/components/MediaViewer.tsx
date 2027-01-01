@@ -40,13 +40,13 @@ function useSave(media: ChatMedia) {
   return { save, saving, notice }
 }
 
-export function SaveAttachment({ media }: { media: ChatMedia }) {
+export function SaveAttachment({ media, color }: { media: ChatMedia; color: string }) {
   const { save, saving, notice } = useSave(media)
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={notice || 'Сохранить в Файлы'}
       style={s.icon} onPress={() => save(false)} disabled={saving}>
-      {saving ? <ActivityIndicator color="#fff" /> :
-        <Ionicons name={notice ? 'checkmark' : 'download-outline'} size={22} color="#fff" />}
+      {saving ? <ActivityIndicator color={color} /> :
+        <Ionicons name={notice ? 'checkmark' : 'download-outline'} size={22} color={color} />}
     </Pressable>
   )
 }
