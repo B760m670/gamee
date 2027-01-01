@@ -75,6 +75,14 @@ fn valid_name(s: &str) -> bool {
 }
 
 impl Discovery {
+    pub(super) fn update_link(&self, network: &bootstrap::NetworkControl, store: &ChainStore, me: PeerId) {
+        let owned = self.name.as_deref().filter(|name| {
+            store.username_owner(name)
+                .and_then(|owner| identity::peer_id_from_public_key(&owner.owner_public_key).ok()) == Some(me)
+        });
+        network.link.update(self.enabled, owned, self.search.as_ref().map(|s| s.name.as_str()));
+    }
+
     pub(super) fn remember_relay(&mut self, peer: PeerId, address: &Multiaddr, automatic: bool) {
         // Only use authenticated HOP peers on the observed direct IP. In particular,
         // never dial an IP that an unrelated peer supplied in Identify.

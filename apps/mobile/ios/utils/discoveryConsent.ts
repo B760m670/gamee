@@ -1,7 +1,15 @@
 import { Alert } from 'react-native'
 
-export function confirmDiscovery(enable: () => void) {
-  Alert.alert('Включить обнаружение через интернет?',
-    'Другие участники смогут связать Peer ID с маршрутом и угадать имя по поисковому запросу. Ретранслятор видит адреса и факт связи. Текст сообщений зашифрован. Записи могут сохраняться после отключения. Если нет ручных узлов и маршрута через ретранслятор, приложение может запросить список адресов на GitHub. Он увидит IP, без имени и текста запроса.',
+const disclosure = 'Spirit Link на Sites помогает связаться из разных сетей. Сервис видит IP, открытый ключ, время и участников соединения. По хешу можно угадать имя. Содержимое сообщений зашифровано.'
+
+export function confirmDiscovery(enable: (link: boolean) => void) {
+  Alert.alert('Обнаружение через интернет',
+    'Участники сети могут узнать ваш адрес и угадать искомое имя. При автоматическом поиске узлов GitHub может видеть IP. Записи могут сохраняться после отключения.\n\n' + disclosure,
+    [{ text: 'Отмена', style: 'cancel' }, { text: 'Без Spirit Link', onPress: () => enable(false) },
+      { text: 'Со Spirit Link', onPress: () => enable(true) }])
+}
+
+export function confirmLink(enable: () => void) {
+  Alert.alert('Включить Spirit Link?', disclosure,
     [{ text: 'Отмена', style: 'cancel' }, { text: 'Включить', onPress: enable }])
 }

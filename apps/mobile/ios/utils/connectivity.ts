@@ -1,6 +1,7 @@
 import type { DirectoryState } from './operatorDirectory'
 
 interface Connection {
+  link?: string
   directory: DirectoryState
   internetEnabled: boolean
   connectedPeers: string[]
@@ -9,13 +10,13 @@ interface Connection {
 // A peer may be another local slot. Never infer WAN reachability from
 // the connection count, a global-looking IP, or a ledger sync alone.
 export function entryProblem(network: Connection) {
-  if (!network.internetEnabled || network.connectedPeers.length) return null
+  if (!network.internetEnabled || network.connectedPeers.length || network.link === 'ready' || network.link === 'starting') return null
   if (network.directory === 'empty') return 'В списке нет доступных адресов'
   if (network.directory === 'unavailable') return 'Не удалось загрузить адреса'
   return null
 }
 
-export const entryAdvice = 'Для связи из разных сетей нужен доступный узел. Добавьте его адрес в разделе «Сеть» или подключитесь к общей Wi-Fi сети.'
+export const entryAdvice = 'Включите Spirit Link в разделе «Сеть» на обоих устройствах или добавьте адрес доступного узла.'
 
 // One additional attempt after a failed, explicitly submitted search.
 // A new term, leaving the screen, or switching accounts cancels this ticket.

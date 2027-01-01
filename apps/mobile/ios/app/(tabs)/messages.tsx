@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { validateUsername } from '../../utils/username'
 import { linkKey, linkRoute } from '../../utils/contactLink'
 import { confirmDiscovery } from '../../utils/discoveryConsent'
-import { configureInternet, findInternetUsername } from '../../modules/spiritchat-crypto-core'
+import { configureInternet, setLinkEnabled, findInternetUsername } from '../../modules/spiritchat-crypto-core'
 import { useAccountNetwork, useNetworkStore } from '../../store/network'
 import { QrCodeModal } from '../../components/QrCodeModal'
 import { UserListItem } from '../../components/UserListItem'
@@ -158,12 +158,13 @@ export default function ChatsScreen() {
     if (isContactLink) return inspectContact()
     if (!myPeerId || checking || validateUsername(term) || rawResults.length) return
     if (!discoverable) {
-      confirmDiscovery(() => {
+      confirmDiscovery(link => {
         const profile = useProfileStore.getState()
         if (!focused.current || latestTerm.current !== term || profile.peerId !== myPeerId || !myFingerprint || profile.fingerprint !== myFingerprint) return
         try {
           configureInternet(myPeerId, true, profile.username)
-          useNetworkStore.getState().setInternet(myFingerprint, true)
+          setLinkEnabled(myPeerId, link)
+          useNetworkStore.getState().setInternet(myFingerprint, true, link)
           beginSearch()
         } catch { Alert.alert('Подключаемся к сети', 'Повторите поиск чуть позже.') }
       })

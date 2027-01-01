@@ -275,6 +275,31 @@ public class SpiritchatCryptoCoreModule: Module {
       try session.node.setBootstrapPeers(addresses: addresses)
     }
 
+    Function("p2pLinkEnabled") { (peerId: String) throws -> Bool in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
+      return UserDefaults.standard.bool(forKey: "spiritchat.link.\(peerId)")
+    }
+
+    Function("p2pSetLinkEnabled") { (peerId: String, enabled: Bool) throws in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId,
+            !enabled || UserDefaults.standard.bool(forKey: "spiritchat.internet.\(peerId)") else {
+        throw IdentitySessionError.notYetInitialized
+      }
+      UserDefaults.standard.set(enabled, forKey: "spiritchat.link.\(peerId)")
+    }
+
+    Function("p2pLinkExchange") { (peerId: String, response: String, stop: Bool) throws -> String in
+      let session = try requireP2pSession()
+      guard session.peerId == peerId,
+            stop || (UserDefaults.standard.bool(forKey: "spiritchat.internet.\(peerId)") &&
+                     UserDefaults.standard.bool(forKey: "spiritchat.link.\(peerId)")) else {
+        throw IdentitySessionError.notYetInitialized
+      }
+      return try session.node.linkExchange(response: response, stop: stop)
+    }
+
     Function("p2pSetPublicDirectory") { (peerId: String, text: String) throws -> Int in
       let session = try requireP2pSession()
       guard session.peerId == peerId,
@@ -294,7 +319,10 @@ public class SpiritchatCryptoCoreModule: Module {
       guard session.peerId == peerId else { throw IdentitySessionError.notYetInitialized }
       try session.node.configureInternet(enabled: enabled, username: username.isEmpty ? nil : username)
       UserDefaults.standard.set(enabled, forKey: "spiritchat.internet.\(peerId)")
-      if !enabled { _ = try? session.node.setPublicDirectory(text: "") }
+      if !enabled {
+        UserDefaults.standard.removeObject(forKey: "spiritchat.link.\(peerId)")
+        _ = try? session.node.setPublicDirectory(text: "")
+      }
     }
 
     Function("p2pFindInternetUsername") { (peerId: String, username: String) throws in
