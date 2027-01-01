@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { memo } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
 import { PeerAvatar } from './PeerAvatar'
@@ -14,6 +15,7 @@ interface Props {
 // device has already fetched it — see store/peerAvatars.ts) is all a
 // search result can show.
 function UserListItemBase({ user, onPress }: Props) {
+  const { s } = useStyles()
   return (
     <Pressable
       style={({ pressed }) => [s.row, pressed && s.rowPressed]}
@@ -30,13 +32,13 @@ function UserListItemBase({ user, onPress }: Props) {
 
 export const UserListItem = memo(UserListItemBase)
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 8,
   },
-  rowPressed: { backgroundColor: '#1a1a1e' },
+  rowPressed: { backgroundColor: colors.card },
   text:     { flex: 1, gap: 2 },
-  title:    { color: '#fff', fontSize: 16, fontWeight: '600' },
-  subtitle: { color: '#52525b', fontSize: 13, fontVariant: ['tabular-nums'] },
-})
+  title:    { color: colors.text, fontSize: 16, fontWeight: '600' },
+  subtitle: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
+}))

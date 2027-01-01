@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { type ComponentProps, memo, useMemo, useState } from 'react'
 import { Ionicons } from '@expo/vector-icons'
 import Animated from 'react-native-reanimated'
@@ -32,6 +33,7 @@ const delivery = {
 } as const
 
 function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
+  const { s, colors } = useStyles()
   const status = msg.outgoing ? delivery[msg.status] : null
   const time = formatTime(msg.at)
 
@@ -70,25 +72,25 @@ function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
         delayLongPress={350}
       >
         {msg.media && !media ? (
-          <Text style={s.text}>Файл больше не доступен на устройстве</Text>
+          <Text style={[s.text, msg.outgoing && s.mineText]}>Файл больше не доступен на устройстве</Text>
         ) : isVoice ? (
           <View style={s.voice}>
             <VoiceNote media={media} outgoing={msg.outgoing} />
-            <SaveAttachment media={media} />
+            <SaveAttachment media={media} color={msg.outgoing ? colors.onAccent : colors.accent} />
           </View>
         ) : isThumb ? (
           <MediaThumb media={media} />
         ) : media ? (
-          <><Text style={s.text}>{msg.text}</Text><SaveAttachment media={media} /></>
+          <><Text style={[s.text, msg.outgoing && s.mineText]}>{msg.text}</Text><SaveAttachment media={media} color={msg.outgoing ? colors.onAccent : colors.accent} /></>
         ) : (
-          <Text style={s.text}>{msg.text}</Text>
+          <Text style={[s.text, msg.outgoing && s.mineText]}>{msg.text}</Text>
         )}
         <Pressable style={[s.meta, isThumb && s.metaThumb]} disabled={!status}
           onPress={showStatus} hitSlop={5}
           accessibilityRole={status ? 'button' : undefined}
           accessibilityLabel={status ? time + ', ' + status.label : time}>
           <Text style={[s.time, (msg.outgoing || isThumb) && s.lightTime]}>{time}</Text>
-          {status && <Ionicons name={status.icon} size={16} color="#fff" />}
+          {status && <Ionicons name={status.icon} size={16} color={colors.onAccent} />}
         </Pressable>
       </Pressable>
       {viewing && media && <MediaViewer media={media} onClose={() => setViewing(false)} />}
@@ -103,7 +105,7 @@ function MessageBubbleBase({ msg, onLongPress, arrivalStyle }: Props) {
 
 export const MessageBubble = memo(MessageBubbleBase)
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   wrap:      { paddingHorizontal: 10, marginVertical: 2, maxWidth: '100%' },
   still: { opacity: 1, transform: [{ translateY: 0 }] },
   wrapMine:  { alignItems: 'flex-end' },
@@ -114,15 +116,16 @@ const s = StyleSheet.create({
   },
   voice: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bubbleThumb: { padding: 3, gap: 0 },
-  bubbleMine:  { backgroundColor: '#2879ed', borderBottomRightRadius: 5 },
-  bubbleOther: { backgroundColor: '#1c1c1e', borderBottomLeftRadius: 5 },
-  text: { color: '#fff', fontSize: 16, lineHeight: 21 },
+  bubbleMine:  { backgroundColor: colors.bubble, borderBottomRightRadius: 5 },
+  bubbleOther: { backgroundColor: colors.card, borderBottomLeftRadius: 5 },
+  mineText: { color: colors.onAccent },
+  text: { color: colors.text, fontSize: 16, lineHeight: 21 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 'auto' },
   metaThumb: {
     position: 'absolute', right: 8, bottom: 8,
     backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 10,
     paddingHorizontal: 6, paddingVertical: 2,
   },
-  time: { color: '#aaaab1', fontSize: 11, fontVariant: ['tabular-nums'] },
+  time: { color: colors.secondary, fontSize: 11, fontVariant: ['tabular-nums'] },
   lightTime: { color: 'rgba(255,255,255,0.87)' },
-})
+}))

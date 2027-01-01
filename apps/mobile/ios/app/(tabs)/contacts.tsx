@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { NativeHome, hasNativeHome } from '../../components/NativeHome'
 import { contactRows } from '../../utils/homeRows'
 import { useProfileStore } from '../../store/profile'
@@ -17,6 +18,7 @@ import { useContactsStore, type Contact } from '../../store/contacts'
 // were added); tapping a contact opens the chat directly, carrying the
 // saved key material the same way a search result does.
 export default function ContactsScreen() {
+  const { s, colors } = useStyles()
   const [qrVisible, setQrVisible] = useState(false)
   const insets = useSafeAreaInsets()
   const router = useRouter()
@@ -72,14 +74,14 @@ export default function ContactsScreen() {
       <View style={s.header}>
         <Text style={s.title}>Контакты</Text>
         <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityLabel="Мой QR-код и сканер" accessibilityRole="button">
-          <Ionicons name="qr-code-outline" size={23} color="#4597ff" />
+          <Ionicons name="qr-code-outline" size={23} color={colors.accent} />
         </Pressable>
       </View>
       <QrCodeModal visible={qrVisible} onClose={() => setQrVisible(false)} />
 
       {list.length === 0 ? (
         <View style={s.empty}>
-          <Ionicons name="person-add-outline" size={48} color="#8e8e93" />
+          <Ionicons name="person-add-outline" size={48} color={colors.muted} />
           <Text style={s.emptyText}>Пока нет контактов</Text>
           <Pressable onPress={() => setQrVisible(true)} hitSlop={10} accessibilityRole="button">
             <Text style={s.action}>Добавить по QR-коду</Text>
@@ -102,7 +104,7 @@ export default function ContactsScreen() {
                 </Text>
                 <Text style={s.rowSubtitle} numberOfLines={1}>{item.peerFingerprint}</Text>
               </View>
-              <Ionicons name="chatbubble-outline" size={20} color="#2f7bff" />
+              <Ionicons name="chatbubble-outline" size={20} color={colors.accent} />
             </Pressable>
           )}
           contentContainerStyle={{ paddingBottom: insets.bottom + 90 }}
@@ -112,21 +114,21 @@ export default function ContactsScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: '#000000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:   { flex: 1, backgroundColor: colors.background },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
-  title:  { color: '#ffffff', fontSize: 28, fontWeight: '700' },
+  title:  { color: colors.text, fontSize: 28, fontWeight: '700' },
 
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 10,
   },
-  rowPressed:  { backgroundColor: '#1a1a1e' },
+  rowPressed:  { backgroundColor: colors.card },
   rowText:     { flex: 1, gap: 2 },
-  rowTitle:    { color: '#fff', fontSize: 16, fontWeight: '600' },
-  rowSubtitle: { color: '#929298', fontSize: 13, fontVariant: ['tabular-nums'] },
+  rowTitle:    { color: colors.text, fontSize: 16, fontWeight: '600' },
+  rowSubtitle: { color: colors.muted, fontSize: 13, fontVariant: ['tabular-nums'] },
 
   empty:     { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32, paddingTop: 40 },
-  emptyText: { color: '#f2f2f7', fontSize: 20, fontWeight: '600', textAlign: 'center' },
-  action: { color: '#59a4ff', fontSize: 17, fontWeight: '500', paddingVertical: 10 },
-})
+  emptyText: { color: colors.text, fontSize: 20, fontWeight: '600', textAlign: 'center' },
+  action: { color: colors.accent, fontSize: 17, fontWeight: '500', paddingVertical: 10 },
+}))

@@ -1,3 +1,4 @@
+import { themedStyles } from '../../../store/appearance'
 import { useMemo } from 'react'
 import { View, Text, FlatList, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -10,6 +11,7 @@ import { useProfileStore } from '../../../store/profile'
 
 /** Add/remove members — see `chatAddGroupMember`/`chatRemoveGroupMember`'s own doc comments: a new member must already be an existing 1:1 contact. */
 export default function GroupMembersScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { groupId } = useLocalSearchParams<{ groupId: string }>()
@@ -30,7 +32,7 @@ export default function GroupMembersScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
         <Pressable onPress={() => router.back()} hitSlop={8}>
-          <Ionicons name="chevron-back" size={24} color="#fff" />
+          <Ionicons name="chevron-back" size={24} color={colors.text} />
         </Pressable>
         <Text style={s.title}>Участники</Text>
         <View style={{ width: 24 }} />
@@ -48,7 +50,7 @@ export default function GroupMembersScreen() {
               <PeerAvatar peerId={peerId} size={44} username={known?.peerUsername ?? undefined} />
               <Text style={s.rowTitle} numberOfLines={1}>{title}</Text>
               <Pressable onPress={() => removeMember(groupId, peerId)} hitSlop={8}>
-                <Ionicons name="remove-circle-outline" size={22} color="#f87171" />
+                <Ionicons name="remove-circle-outline" size={22} color={colors.danger} />
               </Pressable>
             </View>
           )
@@ -68,7 +70,7 @@ export default function GroupMembersScreen() {
                 <Pressable style={s.row} onPress={() => addMember(groupId, item.peerId)}>
                   <PeerAvatar peerId={item.peerId} size={44} username={item.peerUsername ?? undefined} />
                   <Text style={s.rowTitle} numberOfLines={1}>{title}</Text>
-                  <Ionicons name="add-circle-outline" size={22} color="#2f7bff" />
+                  <Ionicons name="add-circle-outline" size={22} color={colors.accent} />
                 </Pressable>
               )
             }}
@@ -79,18 +81,18 @@ export default function GroupMembersScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
-  title: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  title: { color: colors.text, fontSize: 16, fontWeight: '600' },
 
   sectionHeader: {
-    color: '#52525b', fontSize: 13, fontWeight: '600',
+    color: colors.muted, fontSize: 13, fontWeight: '600',
     paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6,
     textTransform: 'uppercase',
   },
@@ -99,5 +101,5 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 8,
   },
-  rowTitle: { flex: 1, color: '#fff', fontSize: 16 },
-})
+  rowTitle: { flex: 1, color: colors.text, fontSize: 16 },
+}))

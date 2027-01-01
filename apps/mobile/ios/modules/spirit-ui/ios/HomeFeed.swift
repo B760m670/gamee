@@ -29,12 +29,12 @@ private final class FeedCell: UITableViewCell {
 
   override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
     super.init(style: style, reuseIdentifier: reuseIdentifier)
-    backgroundColor = .black
+    backgroundColor = .systemBackground
     selectedBackgroundView = UIView()
-    selectedBackgroundView?.backgroundColor = .secondarySystemGroupedBackground
+    selectedBackgroundView?.backgroundColor = .secondarySystemBackground
     icon.contentMode = .center
     icon.tintColor = .systemBlue
-    icon.backgroundColor = .secondarySystemGroupedBackground
+    icon.backgroundColor = .secondarySystemBackground
     icon.layer.cornerRadius = 26
     title.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
     detail.font = .preferredFont(forTextStyle: .subheadline)
@@ -119,7 +119,7 @@ final class HomeFeed: NSObject, UITableViewDelegate {
 
   override init() {
     super.init()
-    table.backgroundColor = .black
+    table.backgroundColor = .systemBackground
     table.delegate = self
     table.separatorInset = UIEdgeInsets(top: 0, left: 80, bottom: 0, right: 0)
     table.estimatedRowHeight = 72

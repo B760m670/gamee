@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { memo } from 'react'
 import { Pressable, View, Text, StyleSheet } from 'react-native'
 import { formatWhen } from '../utils/homeRows'
@@ -12,6 +13,7 @@ interface Props {
 }
 
 function ConversationRowBase({ item, onPress, onLongPress }: Props) {
+  const { s } = useStyles()
   const title = item.peerUsername ? `@${item.peerUsername}` : item.peerFingerprint
 
   return (
@@ -35,16 +37,16 @@ function ConversationRowBase({ item, onPress, onLongPress }: Props) {
 
 export const ConversationRow = memo(ConversationRowBase)
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingLeft: 16,
   },
-  rowPressed: { backgroundColor: '#1a1a1e' },
+  rowPressed: { backgroundColor: colors.card },
   details: { flex: 1, minHeight: 72, paddingVertical: 10, paddingRight: 16, gap: 4, justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#26262a' },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
   center: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  title:   { flex: 1, color: '#fff', fontSize: 17, fontWeight: '600' },
-  preview: { color: '#9a9aa1', fontSize: 15 },
-  time:    { color: '#919198', fontSize: 13 },
-})
+  title:   { flex: 1, color: colors.text, fontSize: 17, fontWeight: '600' },
+  preview: { color: colors.muted, fontSize: 15 },
+  time:    { color: colors.muted, fontSize: 13 },
+}))

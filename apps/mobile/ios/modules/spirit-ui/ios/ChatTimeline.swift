@@ -22,8 +22,8 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    backgroundColor = .black
-    table.backgroundColor = .black
+    backgroundColor = .systemBackground
+    table.backgroundColor = .systemBackground
     table.separatorStyle = .none
     table.keyboardDismissMode = .interactive
     table.contentInsetAdjustmentBehavior = .never
@@ -42,10 +42,10 @@ final class ChatTimeline: UIView, UITableViewDelegate, UITableViewDataSource {
     empty.numberOfLines = 0
     empty.textAlignment = .center
     empty.isHidden = true
-    jump.backgroundColor = .secondarySystemGroupedBackground
+    jump.backgroundColor = .secondarySystemBackground
     jump.tintColor = .systemBlue
     jump.layer.cornerRadius = 22
-    jump.layer.borderColor = UIColor.white.withAlphaComponent(0.13).cgColor
+    jump.layer.borderColor = UIColor(white: 0.5, alpha: 0.27).cgColor
     jump.layer.borderWidth = 0.5
     jump.setImage(UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
     jump.accessibilityLabel = "К последнему сообщению"

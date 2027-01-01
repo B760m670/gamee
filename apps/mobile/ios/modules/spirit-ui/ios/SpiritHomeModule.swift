@@ -24,10 +24,11 @@ private struct ProfileInput: Record {
   @Field var accounts = 0
   @Field var uploading = false
   @Field var error = ""
+  @Field var light = false
 
   var profile: HomeProfile {
     HomeProfile(name: name, fingerprint: fingerprint, username: username, avatar: avatar,
-                accounts: accounts, uploading: uploading, error: error)
+                accounts: accounts, uploading: uploading, error: error, light: light)
   }
 }
 

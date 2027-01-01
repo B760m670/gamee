@@ -1,8 +1,9 @@
+import { restoreAppearance, useAppearance, usePalette } from '../store/appearance'
 import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
 import { AndroidUpdates } from '../components/AndroidUpdates'
-import { Component, useEffect } from 'react'
-import { View, Text, ScrollView } from 'react-native'
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router'
+import { Component, useEffect, useLayoutEffect, useMemo } from 'react'
+import { Appearance, View, Text, ScrollView } from 'react-native'
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SystemUI from 'expo-system-ui'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -23,14 +24,6 @@ import { useContactsStore } from '../store/contacts'
 import { useConsentStore } from '../store/consent'
 import { useNetworkStore } from '../store/network'
 import { handlePeerAvatarEvent } from '../store/peerAvatars'
-
-// During interactive dismissals iOS exposes the window behind the stack.
-// Apply the same opaque color to the native window and navigation scenes.
-const background = '#000000'
-const theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background, card: background, primary: '#3789ff' } }
-void SystemUI.setBackgroundColorAsync(background).catch(() => {
-  // app.json also sets the native launch color.
-})
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 2 } },
@@ -56,12 +49,13 @@ class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Er
 
 // Keep diagnostics in Settings. The banner must never cover a back button.
 function ConnectionNotice() {
+  const colors = usePalette()
   const insets = useSafeAreaInsets()
   const failed = useProfileStore(s => !!s.p2pStartupError)
   if (!failed) return null
   return (
-    <View pointerEvents="none" style={{ backgroundColor: '#361d20', padding: 8, paddingBottom: Math.max(8, insets.bottom) }}>
-      <Text accessibilityRole="alert" style={{ color: '#ffb4b1', textAlign: 'center', fontSize: 13 }}>
+    <View pointerEvents="none" style={{ backgroundColor: colors.errorPanel, padding: 8, paddingBottom: Math.max(8, insets.bottom) }}>
+      <Text accessibilityRole="alert" style={{ color: colors.danger, textAlign: 'center', fontSize: 13 }}>
         Нет связи. Пробуем подключиться снова…
       </Text>
     </View>
@@ -69,6 +63,20 @@ function ConnectionNotice() {
 }
 
 export default function RootLayout() {
+  const colors = usePalette()
+  const ready = useAppearance(s => s.ready)
+  const background = colors.background
+  const theme = useMemo(() => {
+    const base = colors.mode === 'dark' ? DarkTheme : DefaultTheme
+    return { ...base, colors: { ...base.colors, background, card: background, primary: colors.primary } }
+  }, [colors, background])
+  useEffect(() => { void restoreAppearance() }, [])
+  useLayoutEffect(() => {
+    if (!ready) return
+    // Match UIKit, native tabs and the window exposed by a swipe-back.
+    Appearance.setColorScheme(colors.mode)
+    void SystemUI.setBackgroundColorAsync(background).catch(() => {})
+  }, [ready, colors, background])
   const [fontsLoaded] = useFonts({ Nunito_700Bold, Nunito_800ExtraBold })
   const fingerprint = useProfileStore(s => s.fingerprint)
   const peerId = useProfileStore(s => s.peerId)
@@ -135,12 +143,13 @@ export default function RootLayout() {
 
   useEffect(() => addP2pEventListener(useNetworkStore.getState().handleEvent, { includeInactive: true }), [])
 
+  if (!ready) return null
   return (
     <ErrorBoundary>
-      <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
-        <SafeAreaProvider style={{ backgroundColor: '#000000' }}>
+      <GestureHandlerRootView style={{ flex: 1, backgroundColor: background }}>
+        <SafeAreaProvider style={{ backgroundColor: background }}>
           <QueryClientProvider client={queryClient}>
-            <StatusBar style="light" />
+            <StatusBar style={colors.mode === 'dark' ? 'light' : 'dark'} />
             <ThemeProvider value={theme}>
               <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: background } }}>
                 <Stack.Screen name="settings/edit-profile" options={{ animation: 'fade', gestureEnabled: false }} />

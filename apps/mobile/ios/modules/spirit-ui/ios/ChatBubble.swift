@@ -77,7 +77,7 @@ final class ChatBubble: UITableViewCell {
 
   override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
     super.init(style: style, reuseIdentifier: reuseIdentifier)
-    backgroundColor = .black
+    backgroundColor = .systemBackground
     selectionStyle = .none
     contentView.addSubview(dateBadge)
     contentView.addSubview(bubble)
@@ -86,18 +86,15 @@ final class ChatBubble: UITableViewCell {
     dateBadge.font = .systemFont(ofSize: 13, weight: .semibold)
     dateBadge.textColor = .secondaryLabel
     dateBadge.textAlignment = .center
-    dateBadge.backgroundColor = .secondarySystemGroupedBackground
+    dateBadge.backgroundColor = .secondarySystemBackground
     dateBadge.layer.cornerRadius = 13
     dateBadge.clipsToBounds = true
     body.numberOfLines = 0
-    body.textColor = .white
     body.lineBreakMode = .byWordWrapping
     preview.contentMode = .scaleAspectFill
     preview.clipsToBounds = true
     preview.layer.cornerRadius = 16
     control.contentMode = .center
-    control.tintColor = .white
-    save.tintColor = .white
     save.setImage(UIImage(systemName: "square.and.arrow.down"), for: .normal)
     save.accessibilityLabel = "Сохранить в Файлы"
     save.addTarget(self, action: #selector(saveChatAttachment), for: .touchUpInside)
@@ -145,11 +142,14 @@ final class ChatBubble: UITableViewCell {
     dateBadge.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
     bubble.bounds.size = layout.bubble.size
     bubble.center = CGPoint(x: layout.bubble.midX, y: layout.bubble.midY)
-    bubble.backgroundColor = item.outgoing ? UIColor(red: 0.13, green: 0.43, blue: 0.9, alpha: 1) : .secondarySystemGroupedBackground
+    bubble.backgroundColor = item.outgoing ? UIColor(red: 0.13, green: 0.43, blue: 0.9, alpha: 1) : .secondarySystemBackground
     let corners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
     bubble.layer.maskedCorners = layout.tail ? corners.subtracting(item.outgoing ? .layerMaxXMaxYCorner : .layerMinXMaxYCorner) : corners
     bubble.layer.cornerRadius = 18
     body.font = item.audio ? .monospacedDigitSystemFont(ofSize: 15, weight: .medium) : font
+    body.textColor = item.outgoing ? .white : .label
+    control.tintColor = item.outgoing || item.visual ? .white : .systemBlue
+    save.tintColor = item.outgoing || item.visual ? .white : .systemBlue
     body.text = item.audio ? item.duration : item.text
     body.frame = item.audio ? layout.body.offsetBy(dx: 35, dy: 0) : layout.body
     body.textAlignment = item.visual ? .center : .natural

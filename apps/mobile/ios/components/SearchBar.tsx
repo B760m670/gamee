@@ -1,3 +1,4 @@
+import { themedStyles } from '../store/appearance'
 import { View, TextInput, Pressable, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 
@@ -9,16 +10,17 @@ interface Props {
 }
 
 export function SearchBar({ value, onChangeText, onCancel, autoFocus }: Props) {
+  const { s, colors } = useStyles()
   return (
     <View style={s.row}>
       <View style={s.field}>
-        <Ionicons name="search" size={18} color="#52525b" />
+        <Ionicons name="search" size={18} color={colors.muted} />
         <TextInput
           style={s.input}
           value={value}
           onChangeText={onChangeText}
           placeholder="Поиск"
-          placeholderTextColor="#52525b"
+          placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}
           autoFocus={autoFocus}
@@ -27,7 +29,7 @@ export function SearchBar({ value, onChangeText, onCancel, autoFocus }: Props) {
         />
         {value.length > 0 ? (
           <Pressable onPress={() => onChangeText('')} hitSlop={8}>
-            <Ionicons name="close-circle" size={18} color="#52525b" />
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
       </View>
@@ -38,16 +40,16 @@ export function SearchBar({ value, onChangeText, onCancel, autoFocus }: Props) {
   )
 }
 
-const s = StyleSheet.create({
+const useStyles = themedStyles(colors => StyleSheet.create({
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     paddingHorizontal: 16, paddingVertical: 8,
   },
   field: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#1c1c1e', borderRadius: 12,
+    backgroundColor: colors.card, borderRadius: 12,
     paddingHorizontal: 12, height: 38,
   },
-  input:  { flex: 1, color: '#fff', fontSize: 16, height: '100%', padding: 0 },
-  cancel: { color: '#2f7bff', fontSize: 16 },
-})
+  input:  { flex: 1, color: colors.text, fontSize: 16, height: '100%', padding: 0 },
+  cancel: { color: colors.accent, fontSize: 16 },
+}))

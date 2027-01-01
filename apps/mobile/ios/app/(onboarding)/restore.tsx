@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useState } from 'react'
 import {
   View, Text, TextInput, Pressable, KeyboardAvoidingView, Platform,
@@ -9,6 +10,7 @@ import { setIdentityFromWords } from '../../modules/spiritchat-crypto-core'
 import { useProfileStore } from '../../store/profile'
 
 export default function RestoreAccountScreen() {
+  const { s, colors } = useStyles()
   const router    = useRouter()
   const insets    = useSafeAreaInsets()
   const bootstrap = useProfileStore(s => s.bootstrap)
@@ -56,7 +58,7 @@ export default function RestoreAccountScreen() {
           value={input}
           onChangeText={setInput}
           placeholder="слово1 слово2 слово3 ..."
-          placeholderTextColor="#3f3f46"
+          placeholderTextColor={colors.muted}
           autoCapitalize="none"
           autoCorrect={false}
           multiline
@@ -77,7 +79,7 @@ export default function RestoreAccountScreen() {
           disabled={!canSubmit}
         >
           {restoring
-            ? <ActivityIndicator color="#fff" />
+            ? <ActivityIndicator color={colors.onAccent} />
             : <Text style={s.btnText}>Восстановить</Text>
           }
         </Pressable>
@@ -86,24 +88,24 @@ export default function RestoreAccountScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
-  title:    { color: '#ffffff', fontSize: 26, fontWeight: '700', marginBottom: 10 },
-  subtitle: { color: '#71717a', fontSize: 14, lineHeight: 20, marginBottom: 20 },
+  title:    { color: colors.text, fontSize: 26, fontWeight: '700', marginBottom: 10 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginBottom: 20 },
 
   input: {
-    backgroundColor: '#111114', borderRadius: 14, borderWidth: 1, borderColor: '#27272a',
-    paddingHorizontal: 16, paddingVertical: 14, color: '#ffffff', fontSize: 16,
+    backgroundColor: colors.panel, borderRadius: 14, borderWidth: 1, borderColor: colors.separator,
+    paddingHorizontal: 16, paddingVertical: 14, color: colors.text, fontSize: 16,
     minHeight: 120, lineHeight: 22,
   },
-  count: { color: '#52525b', fontSize: 12, textAlign: 'right', marginTop: 6, marginBottom: 20 },
+  count: { color: colors.muted, fontSize: 12, textAlign: 'right', marginTop: 6, marginBottom: 20 },
 
-  errorBox:  { backgroundColor: 'rgba(127,29,29,0.4)', borderRadius: 12, borderWidth: 1, borderColor: '#b91c1c', padding: 12, marginBottom: 16 },
-  errorText: { color: '#f87171', fontSize: 14 },
+  errorBox:  { backgroundColor: colors.errorPanel, borderRadius: 12, borderWidth: 1, borderColor: colors.danger, padding: 12, marginBottom: 16 },
+  errorText: { color: colors.danger, fontSize: 14 },
 
-  btn:         { borderRadius: 14, paddingVertical: 17, alignItems: 'center', backgroundColor: '#2f7bff' },
-  btnDisabled: { backgroundColor: '#1a3d7a' },
+  btn:         { borderRadius: 14, paddingVertical: 17, alignItems: 'center', backgroundColor: colors.primary },
+  btnDisabled: { backgroundColor: colors.disabled },
   btnPressed:  { opacity: 0.85 },
-  btnText:     { color: '#ffffff', fontWeight: '700', fontSize: 17 },
-})
+  btnText:     { color: colors.onAccent, fontWeight: '700', fontSize: 17 },
+}))

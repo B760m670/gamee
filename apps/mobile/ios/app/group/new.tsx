@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useMemo, useState } from 'react'
 import { View, Text, TextInput, FlatList, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -14,6 +15,7 @@ import { useGroupStore } from '../../store/groups'
  * can't be added here yet.
  */
 export default function NewGroupScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const conversations = useChatStore(s => s.conversations)
@@ -59,7 +61,7 @@ export default function NewGroupScreen() {
           value={name}
           onChangeText={setName}
           placeholder="Название группы"
-          placeholderTextColor="#52525b"
+          placeholderTextColor={colors.muted}
         />
       </View>
 
@@ -78,7 +80,7 @@ export default function NewGroupScreen() {
               <Ionicons
                 name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                 size={22}
-                color={isSelected ? '#2f7bff' : '#3f3f46'}
+                color={isSelected ? colors.primary : colors.muted}
               />
             </Pressable>
           )
@@ -93,27 +95,27 @@ export default function NewGroupScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#1c1c1e',
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator,
   },
-  title:     { color: '#fff', fontSize: 16, fontWeight: '600' },
-  cancel:    { color: '#71717a', fontSize: 16 },
-  create:    { color: '#2f7bff', fontSize: 16, fontWeight: '600' },
-  createOff: { color: '#3f3f46' },
+  title:     { color: colors.text, fontSize: 16, fontWeight: '600' },
+  cancel:    { color: colors.muted, fontSize: 16 },
+  create:    { color: colors.accent, fontSize: 16, fontWeight: '600' },
+  createOff: { color: colors.muted },
 
   nameRow: { paddingHorizontal: 16, paddingVertical: 12 },
   nameInput: {
-    color: '#fff', fontSize: 17, backgroundColor: '#1c1c1e',
+    color: colors.text, fontSize: 17, backgroundColor: colors.card,
     borderRadius: 12, paddingHorizontal: 14, height: 46,
   },
 
   sectionHeader: {
-    color: '#52525b', fontSize: 13, fontWeight: '600',
+    color: colors.muted, fontSize: 13, fontWeight: '600',
     paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6,
     textTransform: 'uppercase',
   },
@@ -122,8 +124,8 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 12,
     paddingHorizontal: 16, paddingVertical: 8,
   },
-  rowTitle: { flex: 1, color: '#fff', fontSize: 16 },
+  rowTitle: { flex: 1, color: colors.text, fontSize: 16 },
 
   empty:     { paddingHorizontal: 32, paddingTop: 40 },
-  emptyText: { color: '#52525b', fontSize: 14, textAlign: 'center', lineHeight: 20 },
-})
+  emptyText: { color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
+}))

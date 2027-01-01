@@ -35,8 +35,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
     feed = page == .contacts || page == .messages || page == .requests ? HomeFeed() : nil
     settings = page == .settings ? HomeSettings() : nil
     super.init(frame: .zero)
-    overrideUserInterfaceStyle = .dark
-    backgroundColor = .black
+    backgroundColor = page == .settings ? .systemGroupedBackground : .systemBackground
     clipsToBounds = true
     if let settings {
       settings.action = { [weak self] key in self?.action?(key, "") }
@@ -65,7 +64,7 @@ final class SpiritHome: UIView, UITextFieldDelegate {
   private func setupNavigation() {
     let appearance = UINavigationBarAppearance()
     appearance.configureWithOpaqueBackground()
-    appearance.backgroundColor = .black
+    appearance.backgroundColor = .systemBackground
     appearance.shadowColor = .clear
     navigation.standardAppearance = appearance
     navigation.scrollEdgeAppearance = appearance

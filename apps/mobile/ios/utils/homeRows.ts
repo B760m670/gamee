@@ -77,6 +77,7 @@ export interface DirectoryQuery {
   checking: boolean
   discoverable: boolean
   synced: boolean
+  entry?: { title: string; hint: string }
   canSearch: boolean
   stage: string
   progress?: string
@@ -147,7 +148,9 @@ export function searchRows(q: DirectoryQuery, chats: Conversation[], contacts: R
     button('network', 'Проверить подключение')
     return rows
   }
-  if (!local.length || q.stage) {
+  if (q.entry) {
+    note(q.entry.title, q.entry.hint)
+  } else if (!local.length || q.stage) {
     const title = q.stage === 'offline' ? 'Нет связи с сетью' : q.stage === 'unreachable' ? 'Устройство не отвечает'
       : !q.synced && !q.stage ? 'Имя пока не проверено' : 'Имя пока не найдено'
     const hint = q.stage === 'offline' || q.stage === 'unreachable' ? 'Попробуйте позже или обменяйтесь QR-кодами.'
@@ -158,7 +161,7 @@ export function searchRows(q: DirectoryQuery, chats: Conversation[], contacts: R
     rows.push({ kind: 'note', id: 'privacy', title: 'При поиске через интернет другие участники могут узнать, кого вы ищете.' })
   }
   button('internet', q.discoverable ? 'Искать через интернет' : 'Включить поиск через интернет')
-  if (q.stage === 'offline' || q.stage === 'unreachable') button('network', 'Проверить подключение')
+  if (q.entry || q.stage === 'offline' || q.stage === 'unreachable') button('network', 'Проверить подключение')
   if (!local.length) button('qr', 'Открыть QR-код')
   return rows
 }

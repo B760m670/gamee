@@ -1,3 +1,4 @@
+import { themedStyles } from '../../store/appearance'
 import { useEffect, useRef, useState } from 'react'
 import {
   View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, Alert,
@@ -29,6 +30,7 @@ type CheckStatus =
   | { kind: 'error'; message: string }
 
 export default function UsernameScreen() {
+  const { s, colors } = useStyles()
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const savedUsername = useProfileStore(s => s.username)
@@ -111,8 +113,8 @@ export default function UsernameScreen() {
     <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <View style={[s.btnOverlay, { top: insets.top + 10, left: 16 }]}>
         <Pressable onPress={() => router.back()}>
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
       </View>
@@ -120,7 +122,7 @@ export default function UsernameScreen() {
       {editing ? (
         <View style={[s.btnOverlay, { top: insets.top + 10, right: 16 }]}>
           <Pressable onPress={handleSave} disabled={!canSave}>
-            <GlassView style={[s.saveBtn, !canSave && s.saveBtnDisabled]} glassEffectStyle="regular" isInteractive colorScheme="dark">
+            <GlassView style={[s.saveBtn, !canSave && s.saveBtnDisabled]} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
               <Text style={[s.saveText, !canSave && s.saveTextDisabled]}>{resubmit ? 'Повторить' : 'Готово'}</Text>
             </GlassView>
           </Pressable>
@@ -147,14 +149,14 @@ export default function UsernameScreen() {
                 value={text}
                 onChangeText={(t) => setText(t.replace(/\s/g, '').replace(/^@/, ''))}
                 placeholder="username"
-                placeholderTextColor="#3f3f46"
+                placeholderTextColor={colors.muted}
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={32}
                 returnKeyType="done"
                 onSubmitEditing={handleSave}
               />
-              {check.kind === 'checking' && <ActivityIndicator size="small" color="#52525b" />}
+              {check.kind === 'checking' && <ActivityIndicator size="small" color={colors.muted} />}
             </View>
 
             {resubmit ? (
@@ -179,6 +181,7 @@ export default function UsernameScreen() {
 }
 
 function CheckStatusLine({ status }: { status: CheckStatus }) {
+  const { s } = useStyles()
   switch (status.kind) {
     case 'checking':
       return <Text style={s.statusHint}>Проверяем имя…</Text>
@@ -205,28 +208,29 @@ function SubmitProgress({
   onRetry: () => void
   onDone: () => void
 }) {
+  const { s, colors } = useStyles()
   return (
     <View style={s.progress}>
       <Text style={s.progressHandle}>{`@${username}`}</Text>
 
       {status.kind === 'submitting' ? (
         <>
-          <ActivityIndicator color="#71717a" style={s.progressSpinner} />
+          <ActivityIndicator color={colors.muted} style={s.progressSpinner} />
           <Text style={s.progressHint}>Отправляем заявку…</Text>
         </>
       ) : status.kind === 'pending' ? (
         <>
-          <ActivityIndicator color="#71717a" style={s.progressSpinner} />
+          <ActivityIndicator color={colors.muted} style={s.progressSpinner} />
           <Text style={s.progressHint}>Заявка сохранена. Экран можно закрыть. Для подтверждения оставьте приложение открытым на зарядке.</Text>
         </>
       ) : status.kind === 'confirming' ? (
         <>
-          <ActivityIndicator color="#71717a" style={s.progressSpinner} />
+          <ActivityIndicator color={colors.muted} style={s.progressSpinner} />
           <Text style={s.progressHint}>{`Получено подтверждений ${status.depth} из ${LEDGER_CONFIRMATION_DEPTH}. Можно закрыть этот экран.`}</Text>
         </>
       ) : status.kind === 'confirmed' ? (
         <>
-          <Ionicons name="checkmark-circle" size={40} color="#4ade80" style={s.progressSpinner} />
+          <Ionicons name="checkmark-circle" size={40} color={colors.success} style={s.progressSpinner} />
           <Text style={s.progressOk}>Имя подтверждено на этом устройстве. У других оно может появиться позже.</Text>
           <Pressable style={({ pressed }) => [s.doneBtn, pressed && s.doneBtnPressed]} onPress={onDone}>
             <Text style={s.doneText}>Готово</Text>
@@ -234,7 +238,7 @@ function SubmitProgress({
         </>
       ) : (
         <>
-          <Ionicons name="close-circle" size={40} color="#f87171" style={s.progressSpinner} />
+          <Ionicons name="close-circle" size={40} color={colors.danger} style={s.progressSpinner} />
           <Text style={s.progressErr}>{status.reason}</Text>
           <Pressable style={({ pressed }) => [s.doneBtn, pressed && s.doneBtnPressed]} onPress={onRetry}>
             <Text style={s.doneText}>Попробовать снова</Text>
@@ -258,41 +262,41 @@ function SubmitProgress({
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
 
-  title:    { color: '#fff', fontSize: 26, fontWeight: '700', marginBottom: 10 },
-  subtitle: { color: '#71717a', fontSize: 14, lineHeight: 20, marginBottom: 24 },
+  title:    { color: colors.text, fontSize: 26, fontWeight: '700', marginBottom: 10 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginBottom: 24 },
 
   inputRow: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
-    backgroundColor: '#111114', borderWidth: 1, borderColor: '#27272a',
+    backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.separator,
     borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14,
   },
-  at:    { color: '#71717a', fontSize: 17, fontWeight: '600' },
-  input: { flex: 1, color: '#fff', fontSize: 17, paddingVertical: 0 },
+  at:    { color: colors.muted, fontSize: 17, fontWeight: '600' },
+  input: { flex: 1, color: colors.text, fontSize: 17, paddingVertical: 0 },
 
-  statusOk:   { color: '#4ade80', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
-  statusHint: { color: '#a0a0a7', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
-  statusErr: { color: '#f87171', fontSize: 13, marginTop: 10, marginHorizontal: 4 },
+  statusOk:   { color: colors.success, fontSize: 13, marginTop: 10, marginHorizontal: 4 },
+  statusHint: { color: colors.secondary, fontSize: 13, marginTop: 10, marginHorizontal: 4 },
+  statusErr: { color: colors.danger, fontSize: 13, marginTop: 10, marginHorizontal: 4 },
 
   clearBtn:        { marginTop: 28, alignItems: 'center', paddingVertical: 12 },
   clearBtnPressed: { opacity: 0.7 },
-  clearText:       { color: '#ef4444', fontSize: 15, fontWeight: '500' },
+  clearText:       { color: colors.danger, fontSize: 15, fontWeight: '500' },
 
   progress: { alignItems: 'center', paddingTop: 40, gap: 4 },
-  progressHandle: { color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 16 },
+  progressHandle: { color: colors.text, fontSize: 22, fontWeight: '700', marginBottom: 16 },
   progressSpinner: { marginBottom: 12 },
-  progressHint: { color: '#a1a1aa', fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  progressOk:   { color: '#4ade80', fontSize: 15, textAlign: 'center', lineHeight: 20 },
-  progressErr:  { color: '#f87171', fontSize: 15, textAlign: 'center', lineHeight: 20 },
+  progressHint: { color: colors.secondary, fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  progressOk:   { color: colors.success, fontSize: 15, textAlign: 'center', lineHeight: 20 },
+  progressErr:  { color: colors.danger, fontSize: 15, textAlign: 'center', lineHeight: 20 },
 
   doneBtn: {
-    marginTop: 24, backgroundColor: '#2f7bff', borderRadius: 12,
+    marginTop: 24, backgroundColor: colors.primary, borderRadius: 12,
     paddingVertical: 12, paddingHorizontal: 24,
   },
   doneBtnPressed: { opacity: 0.8 },
-  doneText:       { color: '#fff', fontSize: 15, fontWeight: '600' },
+  doneText:       { color: colors.onAccent, fontSize: 15, fontWeight: '600' },
 
   btnOverlay: { position: 'absolute', zIndex: 10 },
   backBtn: {
@@ -304,6 +308,6 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   saveBtnDisabled: { opacity: 0.4 },
-  saveText:        { color: '#fff', fontSize: 17, fontWeight: '600' },
-  saveTextDisabled: { color: '#a1a1aa' },
-})
+  saveText:        { color: colors.text, fontSize: 17, fontWeight: '600' },
+  saveTextDisabled: { color: colors.secondary },
+}))

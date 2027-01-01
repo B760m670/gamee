@@ -1,3 +1,5 @@
+import { entryProblem } from '../../utils/connectivity'
+import { themedStyles } from '../../store/appearance'
 import { confirmDiscovery } from '../../utils/discoveryConsent'
 import { useEffect, useState } from 'react'
 import { Alert, Platform, Share, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
@@ -93,6 +95,7 @@ const REACHABILITY_COPY: Record<Reachability['kind'], { label: string; detail: s
 const TONE_COLOR = { good: '#22c55e', warn: '#f59e0b', bad: '#ef4444' } as const
 
 export default function NetworkScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router = useRouter()
 
@@ -199,15 +202,16 @@ export default function NetworkScreen() {
   const reachability = classifyReachability(snapshot.listenAddresses)
   const copy = REACHABILITY_COPY[reachability.kind]
   const failed = !snapshot.ready && !!snapshot.startupError
+  const problem = entryProblem(network)
   const state = failed ? 'Не удалось подключиться' : !snapshot.ready ? 'Подключаемся…'
-    : syncPeer ? 'Есть соединение' : connectedPeers.length ? 'Проверяем соединение…' : 'Ищем устройства…'
+    : problem ? problem : syncPeer ? 'Есть соединение' : connectedPeers.length ? 'Проверяем соединение…' : 'Ищем устройства…'
 
   return (
     <View style={[s.root, { paddingTop: insets.top + 10 }]}>
       <View style={s.header}>
         <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Назад">
-          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme="dark">
-            <Ionicons name="chevron-back" size={22} color="#fff" />
+          <GlassView style={s.backBtn} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </GlassView>
         </Pressable>
         <Text style={s.title}>Сеть</Text>
@@ -233,6 +237,7 @@ export default function NetworkScreen() {
           <Text style={[s.hint, s.caption]}>
             {failed ? 'Попробуем снова. Подробности в разделе «Диагностика».'
               : !internetEnabled ? 'Для поиска по имени в разных сетях включите обнаружение на обоих устройствах.'
+              : problem ? 'Для связи между разными сетями откройте «Ручная настройка» и добавьте адрес доступного узла. Поиск в общей Wi-Fi сети продолжает работать.'
               : !username ? 'Задайте имя, чтобы вас могли найти. Можно также поделиться QR-кодом.'
               : !syncPeer ? 'Поиск по имени станет доступен после подключения.'
               : 'Для поиска укажите точное имя собеседника в разделе «Чаты».'}
@@ -252,7 +257,7 @@ export default function NetworkScreen() {
                 accessibilityLabel="Адрес ноды SpiritChat"
                 style={s.addressInput}
                 placeholder="/dns4/host/tcp/4001/p2p/PeerID"
-                placeholderTextColor="#71717a"
+                placeholderTextColor={colors.muted}
                 autoCapitalize="none"
                 autoCorrect={false}
                 value={relayAddress}
@@ -380,6 +385,7 @@ function readNativeSnapshot() {
 }
 
 function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: string[] }) {
+  const { s, colors } = useStyles()
   const [status, setStatus] = useState<VolunteerStatus | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [address, setAddress] = useState('')
@@ -428,7 +434,7 @@ function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: stri
             <Text style={s.hint}>Выберите адрес, доступный другому устройству. Передавайте его только тем, кому доверяете. Адрес может измениться при смене сети или перезапуске.</Text>
             {routes.map(route => <Pressable key={route} onPress={() => setAddress(route)} accessibilityRole="radio"
                 accessibilityState={{ checked: address === route }}>
-              <Text style={[s.mono, address === route && { color: '#60a5fa' }]}>{route.split('/p2p/')[0]}</Text>
+              <Text style={[s.mono, address === route && { color: colors.accent }]}>{route.split('/p2p/')[0]}</Text>
             </Pressable>)}
             <View style={{ alignSelf: 'center', padding: 14, backgroundColor: '#fff', borderRadius: 12 }}>
               <QRCode value={address} size={192} />
@@ -445,6 +451,7 @@ function VolunteerRelay({ peerId, listeners }: { peerId: string; listeners: stri
 }
 
 function EntryPoints({ peerId }: { peerId: string }) {
+  const { s, colors } = useStyles()
   const [draft, setDraft] = useState('')
   const [saved, setSaved] = useState<string[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -484,7 +491,7 @@ function EntryPoints({ peerId }: { peerId: string }) {
   return <Section title="Узлы входа">
     <Text style={s.hint}>Добавьте адреса независимых узлов по одному на строку. Каждый узел видит ваш IP и Peer ID. Если указаны свои узлы, дополнительный список с GitHub не запрашивается.</Text>
     <TextInput multiline autoCapitalize="none" autoCorrect={false} value={draft} editable={loaded}
-      accessibilityLabel="Адреса узлов входа" placeholder="/ip4/…/tcp/…/p2p/…" placeholderTextColor="#94949c"
+      accessibilityLabel="Адреса узлов входа" placeholder="/ip4/…/tcp/…/p2p/…" placeholderTextColor={colors.muted}
       onChangeText={v => { setDraft(v); setStatus('') }} style={[s.addressInput, { minHeight: 68, fontSize: 14 }]} />
     {loaded && <NodeScanner onScan={scan} />}
     <Pressable onPress={save} accessibilityRole="button">
@@ -498,6 +505,7 @@ function EntryPoints({ peerId }: { peerId: string }) {
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  const { s } = useStyles()
   return (
     <View style={{ gap: 8 }}>
       <Text style={s.sectionTitle}>{title}</Text>
@@ -507,6 +515,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  const { s } = useStyles()
   return (
     <View style={{ gap: 2 }}>
       <Text style={s.fieldLabel}>{label}</Text>
@@ -515,25 +524,25 @@ function Field({ label, value, mono }: { label: string; value: string; mono?: bo
   )
 }
 
-const s = StyleSheet.create({
-  root:    { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root:    { flex: 1, backgroundColor: colors.background },
   header:  { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingBottom: 16 },
   backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  title:   { flex: 1, color: '#fff', fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  title:   { flex: 1, color: colors.text, fontSize: 17, fontWeight: '600', textAlign: 'center' },
   status: { paddingHorizontal: 14, paddingTop: 6 },
   caption: { marginTop: 8, marginHorizontal: 14 },
   details: { gap: 18, padding: 12, paddingBottom: 18 },
   relayBody: { paddingHorizontal: 14, paddingBottom: 16, gap: 10 },
 
-  sectionTitle: { color: 'rgba(255,255,255,0.5)', fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
-  card:    { backgroundColor: '#111114', borderRadius: 14, padding: 14, gap: 12 },
+  sectionTitle: { color: colors.secondary, fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+  card:    { backgroundColor: colors.panel, borderRadius: 14, padding: 14, gap: 12 },
 
   row:       { flexDirection: 'row', alignItems: 'center', gap: 10 },
   dot:       { width: 10, height: 10, borderRadius: 5 },
-  rowValue:  { color: '#fff', fontSize: 16 },
-  fieldLabel:{ color: 'rgba(255,255,255,0.45)', fontSize: 12 },
-  mono:      { color: '#fff', fontSize: 12, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }) },
-  addressInput: { padding: 10, borderRadius: 8, backgroundColor: '#27272a', color: '#fff', fontSize: 16 },
-  connectLabel: { color: '#60a5fa', fontSize: 16, paddingVertical: 6 },
-  hint:      { color: '#a6a6ac', fontSize: 13, lineHeight: 18 },
-})
+  rowValue:  { color: colors.text, fontSize: 16 },
+  fieldLabel:{ color: colors.secondary, fontSize: 12 },
+  mono:      { color: colors.text, fontSize: 12, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }) },
+  addressInput: { padding: 10, borderRadius: 8, backgroundColor: colors.field, color: colors.text, fontSize: 16 },
+  connectLabel: { color: colors.accent, fontSize: 16, paddingVertical: 6 },
+  hint:      { color: colors.secondary, fontSize: 13, lineHeight: 18 },
+}))

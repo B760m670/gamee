@@ -1,3 +1,4 @@
+import { usePalette } from '../store/appearance'
 import { View, Text } from 'react-native'
 import { Image } from 'expo-image'
 
@@ -11,6 +12,7 @@ const blurhash =
   '|rF?hV%2WCj[ayj[a|j[az_NaeWBj@ayfRayfQfQM{M|azj[azf6fQfQfQIpWXofj[ayj[j[fQayWCoeoeaya}j[ayfQa{oLj?j[WVj[ayayj[fQoff7azayj[ayj[j[ayofayayayj[fQj[ayayj[ayfjj[j[ayjuayj['
 
 export function Avatar({ uri, size = 40, username }: AvatarProps) {
+  const colors = usePalette()
   const initials = username
     ? username.slice(0, 2).toUpperCase()
     : '?'
@@ -22,14 +24,14 @@ export function Avatar({ uri, size = 40, username }: AvatarProps) {
           width: size,
           height: size,
           borderRadius: size / 2,
-          backgroundColor: '#27272a',
+          backgroundColor: colors.field,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
         <Text
           style={{
-            color: '#a1a1aa',
+            color: colors.secondary,
             fontSize: size * 0.35,
             fontWeight: '600',
           }}
@@ -47,7 +49,7 @@ export function Avatar({ uri, size = 40, username }: AvatarProps) {
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: '#27272a',
+        backgroundColor: colors.field,
       }}
       placeholder={blurhash}
       contentFit="cover"

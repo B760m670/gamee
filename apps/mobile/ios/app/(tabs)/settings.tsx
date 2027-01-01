@@ -1,3 +1,5 @@
+import { themedStyles } from '../../store/appearance'
+import { chooseAppearance } from '../../store/appearance'
 import { NativeHome, hasNativeHome } from '../../components/NativeHome'
 import { UpdatesRow } from '../../components/AndroidUpdates'
 import { useState } from 'react'
@@ -13,7 +15,7 @@ import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useProfileStore } from '../../store/profile'
 import { Avatar } from '../../components/Avatar'
-import { SettingsGroup, SettingsRow } from '../../components/SettingsRow'
+import { SettingsGroup, SettingsRow, SettingsSwitch } from '../../components/SettingsRow'
 import { QrCodeModal } from '../../components/QrCodeModal'
 import { useAvatarUpload } from '../../hooks/useAvatarUpload'
 import { AvatarEditorModal } from '../../components/AvatarEditorModal'
@@ -22,6 +24,7 @@ const AVATAR_SIZE = 100
 const BTN_H       = 44
 
 export default function SettingsScreen() {
+  const { s, colors } = useStyles()
   const insets = useSafeAreaInsets()
   const router  = useRouter()
   const displayName = useProfileStore(s => s.displayName)
@@ -50,7 +53,7 @@ export default function SettingsScreen() {
         <View style={{ flex: 1, paddingTop: insets.top }}>
           <NativeHome page="settings"
             profile={{ name: displayName, username: username || '', avatar: avatarLocalPath || '',
-              fingerprint, accounts: count, uploading, error: error || '' }}
+              fingerprint, light: colors.mode === 'light', accounts: count, uploading, error: error || '' }}
             onAction={action => {
               switch (action) {
                 case 'qr': setQrVisible(true); break
@@ -58,6 +61,7 @@ export default function SettingsScreen() {
                 case 'photo': if (!uploading) void pickAndUpload(); break
                 case 'username': router.push('/settings/username'); break
                 case 'accounts': router.push('/settings/accounts'); break
+                case 'light': case 'dark': void chooseAppearance(action); break
                 case 'privacy': router.push('/settings/privacy'); break
                 case 'network': router.push('/settings/network'); break
               }
@@ -74,13 +78,13 @@ export default function SettingsScreen() {
         <View style={s.profile}>
           <View style={s.toolbar}>
             <Pressable onPress={() => setQrVisible(true)} accessibilityRole="button" accessibilityLabel="Мой QR-код и сканер">
-              <GlassView style={s.qrShape} glassEffectStyle="regular" isInteractive colorScheme="dark">
-                <Ionicons name="qr-code" size={24} color="#fff" />
+              <GlassView style={s.qrShape} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
+                <Ionicons name="qr-code" size={24} color={colors.text} />
               </GlassView>
             </Pressable>
             <Pressable onPress={() => router.push('/settings/edit-profile')} accessibilityRole="button"
               accessibilityHint="Изменить профиль">
-              <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme="dark">
+              <GlassView style={s.pillShape} glassEffectStyle="regular" isInteractive colorScheme={colors.mode}>
                 <Text style={s.btnLabel}>Изм.</Text>
               </GlassView>
             </Pressable>
@@ -109,6 +113,8 @@ export default function SettingsScreen() {
         <SettingsGroup>
           <SettingsRow icon="lock-closed" color="#8a5df6" title="Конфиденциальность"
             onPress={() => router.push('/settings/privacy')} />
+          <SettingsSwitch icon="sunny" title="Светлая тема" color="#ed941b" separator
+            value={colors.mode === 'light'} onChange={on => { void chooseAppearance(on ? 'light' : 'dark') }} />
           <SettingsRow icon="globe-outline" color="#2588ed" title="Сеть" separator
             onPress={() => router.push('/settings/network')} />
           <UpdatesRow />
@@ -128,14 +134,14 @@ export default function SettingsScreen() {
   )
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+const useStyles = themedStyles(colors => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.grouped },
 
   profile: { alignItems: 'center', paddingTop: 10, paddingBottom: 26 },
   toolbar: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', justifyContent: 'space-between' },
-  name: { color: '#fff', fontSize: 28, fontWeight: '600', textAlign: 'center', marginTop: 13 },
-  subInfo: { color: '#a0a0a7', fontSize: 16, marginTop: 4, fontVariant: ['tabular-nums'] },
-  error: { color: '#ff7671', marginTop: 8, marginHorizontal: 14 },
+  name: { color: colors.text, fontSize: 28, fontWeight: '600', textAlign: 'center', marginTop: 13 },
+  subInfo: { color: colors.secondary, fontSize: 16, marginTop: 4, fontVariant: ['tabular-nums'] },
+  error: { color: colors.danger, marginTop: 8, marginHorizontal: 14 },
   space: { height: 24 },
   qrShape: {
     width: BTN_H, height: BTN_H, borderRadius: BTN_H / 2,
@@ -145,5 +151,5 @@ const s = StyleSheet.create({
     height: BTN_H, paddingHorizontal: 12, borderRadius: BTN_H / 2,
     alignItems: 'center', justifyContent: 'center',
   },
-  btnLabel: { color: '#fff', fontSize: 17, fontWeight: '500' },
-})
+  btnLabel: { color: colors.text, fontSize: 17, fontWeight: '500' },
+}))
