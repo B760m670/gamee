@@ -4,6 +4,17 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
   let table = UITableView(frame: .zero, style: .insetGrouped)
   let header = ProfileHeader()
   var action: ((String) -> Void)?
+  private lazy var lightSwitch: UISwitch = {
+    let toggle = UISwitch()
+    toggle.accessibilityLabel = "Светлая тема"
+    toggle.addAction(UIAction { [weak self] _ in self?.changeAppearance() }, for: .valueChanged)
+    return toggle
+  }()
+
+  private func changeAppearance() {
+    action?(lightSwitch.isOn ? "light" : "dark")
+  }
+
   private var model: HomeProfile?
   private struct Entry {
     let route: String
@@ -35,7 +46,7 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
 
   override init() {
     super.init()
-    table.backgroundColor = .black
+    table.backgroundColor = .systemGroupedBackground
     table.delegate = self
     table.dataSource = self
     table.alwaysBounceVertical = true
@@ -51,6 +62,7 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
     guard model != p else { return }
     model = p
     header.render(p)
+    lightSwitch.isOn = p.light
     let photo = p.avatar.isEmpty ? "Выбрать фотографию" : "Изменить фото"
     groups = [
       [
@@ -62,6 +74,7 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
       ],
       [
         Entry(route: "privacy", name: "Конфиденциальность", symbol: "lock.fill", color: .systemPurple),
+        Entry(route: "appearance", name: "Светлая тема", symbol: "sun.max.fill", color: .systemOrange),
         Entry(route: "network", name: "Сеть", symbol: "globe", color: .systemBlue),
       ]
     ]
@@ -108,7 +121,8 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
     content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 12)
     content.imageToTextPadding = 12
     cell.contentConfiguration = content
-    cell.accessoryType = row.route == "photo" ? .none : .disclosureIndicator
+    cell.accessoryView = row.route == "appearance" ? lightSwitch : nil
+    cell.accessoryType = ["photo", "appearance"].contains(row.route) ? .none : .disclosureIndicator
     cell.accessibilityIdentifier = row.route
     cell.accessibilityTraits = .button
     cell.isUserInteractionEnabled = row.route != "photo" || model?.uploading != true
@@ -120,6 +134,11 @@ final class HomeSettings: NSObject, UITableViewDelegate, UITableViewDataSource {
     tableView.deselectRow(at: path, animated: true)
     let key = groups[path.section][path.row].route
     if key == "photo" && model?.uploading == true { return }
-    action?(key)
+    if key == "appearance" {
+      lightSwitch.setOn(!lightSwitch.isOn, animated: true)
+      changeAppearance()
+    } else {
+      action?(key)
+    }
   }
 }

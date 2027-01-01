@@ -37,21 +37,21 @@ final class ChatComposer: UIView, UITextViewDelegate {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    backgroundColor = .black
+    backgroundColor = .systemBackground
     field.layer.cornerCurve = .continuous
     field.layer.cornerRadius = 21
     field.clipsToBounds = true
-    field.backgroundColor = .secondarySystemGroupedBackground
+    field.backgroundColor = .secondarySystemBackground
     input.font = .preferredFont(forTextStyle: .body)
     input.adjustsFontForContentSizeCategory = true
-    input.textColor = .white
+    input.textColor = .label
     input.backgroundColor = .clear
     input.textContainer.lineFragmentPadding = 0
     input.textContainerInset = UIEdgeInsets(top: 10, left: 13, bottom: 10, right: 13)
     input.isScrollEnabled = false
     input.delegate = self
     input.accessibilityLabel = "Сообщение"
-    input.keyboardAppearance = .dark
+    input.keyboardAppearance = .default
     placeholder.text = "Сообщение"
     placeholder.font = input.font
     placeholder.adjustsFontForContentSizeCategory = true
@@ -147,6 +147,7 @@ final class ChatComposer: UIView, UITextViewDelegate {
     primarySymbol = symbol
     let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
     primary.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+    primary.tintColor = sending || isRecording ? .white : .label
     primary.backgroundColor = sending ? .systemBlue : (isRecording ? .systemRed : .systemGray4)
     if wasSending != sending && !UIAccessibility.isReduceMotionEnabled {
       primary.imageView?.transform = CGAffineTransform(scaleX: 0.75, y: 0.75)

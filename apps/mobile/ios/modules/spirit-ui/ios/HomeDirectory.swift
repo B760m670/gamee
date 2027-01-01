@@ -14,7 +14,7 @@ final class RequestCell: UITableViewCell {
 
   override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
     super.init(style: style, reuseIdentifier: reuseIdentifier)
-    backgroundColor = .black
+    backgroundColor = .systemBackground
     selectedBackgroundView = UIView()
     selectedBackgroundView?.backgroundColor = .secondarySystemGroupedBackground
     name.font = .preferredFont(forTextStyle: .headline)
@@ -104,7 +104,7 @@ final class DirectoryCell: UITableViewCell {
   func show(_ row: HomeRow) {
     let button = row.kind == "button"
     let section = row.kind == "section"
-    backgroundColor = .black
+    backgroundColor = .systemBackground
     selectionStyle = button ? .default : .none
     separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
     var config = UIListContentConfiguration.subtitleCell()

@@ -3,7 +3,7 @@ import UIKit
 extension SmokeScene {
   func exerciseChat() {
     let controller = UIViewController()
-    controller.view.backgroundColor = .black
+    controller.view.backgroundColor = .systemBackground
     controller.title = "@alex"
     let navigation = UINavigationController(rootViewController: controller)
     let w = window!
@@ -137,5 +137,13 @@ extension SmokeScene {
     }
     let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     try! png.write(to: base.appendingPathComponent("conversation.png"))
+    w.overrideUserInterfaceStyle = .light
+    let light = UIGraphicsImageRenderer(bounds: w.bounds).pngData { _ in
+      w.drawHierarchy(in: w.bounds, afterScreenUpdates: true)
+    }
+    try! light.write(to: base.appendingPathComponent("conversation-light.png"))
+    precondition(chat.traitCollection.userInterfaceStyle == .light && bar.input.text == "До встречи!")
+    precondition(bar.input.textColor?.resolvedColor(with: bar.traitCollection) == UIColor.label.resolvedColor(with: bar.traitCollection))
+    w.overrideUserInterfaceStyle = .dark
   }
 }

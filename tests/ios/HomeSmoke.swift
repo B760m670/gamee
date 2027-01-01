@@ -30,12 +30,12 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     step("Scene ready")
     let w = UIWindow(windowScene: windowScene)
     w.overrideUserInterfaceStyle = .dark
-    w.backgroundColor = .black
+    w.backgroundColor = .systemBackground
     let symbols = ["person.2", "phone", "bubble.left", "gearshape"]
     tabs.viewControllers = pages.enumerated().map { index, home in
       let controller = UIViewController()
       controller.tabBarItem = UITabBarItem(title: home.page.title, image: UIImage(systemName: symbols[index]), tag: index)
-      controller.view.backgroundColor = .black
+      controller.view.backgroundColor = .systemBackground
       home.translatesAutoresizingMaskIntoConstraints = false
       controller.view.addSubview(home)
       NSLayoutConstraint.activate([
@@ -107,6 +107,10 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     home.render(rows: matches, profile: HomeProfile(), searching: false, reset: 0, directoryQuery: "alexander")
     feed.table.layoutIfNeeded()
     snapshot("search", home: home)
+    window!.overrideUserInterfaceStyle = .light
+    snapshot("search-light", home: home)
+    precondition(home.traitCollection.userInterfaceStyle == .light)
+    window!.overrideUserInterfaceStyle = .dark
     let hit = IndexPath(row: 1, section: 0)
     feed.tableView(feed.table, didSelectRowAt: hit)
     precondition(last == "found/alex")
@@ -145,13 +149,13 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     let home = pages[3], settings = home.settings!
     step("Checking settings")
     precondition(settings.table.numberOfSections == 2)
-    for (i, names) in [["photo", "username", "accounts"], ["privacy", "network"]].enumerated() {
+    for (i, names) in [["photo", "username", "accounts"], ["privacy", "appearance", "network"]].enumerated() {
       for (j, name) in names.enumerated() {
         let path = IndexPath(row: j, section: i)
         step(name)
         precondition(settings.table.cellForRow(at: path)?.accessibilityIdentifier == name)
         settings.tableView(settings.table, didSelectRowAt: path)
-        precondition(last == name + "/")
+        precondition(last == (name == "appearance" ? "light/" : name + "/"))
       }
     }
     for id in ["edit", "qr", "photo"] {
@@ -160,6 +164,15 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
       precondition(last == id + "/")
     }
     step("Settings snapshot")
+    let switchPath = IndexPath(row: 1, section: 1)
+    let toggle = settings.table.cellForRow(at: switchPath)!.accessoryView as! UISwitch
+    precondition(toggle.isOn)
+    window!.overrideUserInterfaceStyle = .light
+    snapshot("settings-light", home: home)
+    toggle.setOn(false, animated: false)
+    toggle.sendActions(for: .valueChanged)
+    precondition(last == "dark/")
+    window!.overrideUserInterfaceStyle = .dark
     snapshot("settings", home: home)
     last = ""
     settings.render(HomeProfile(name: "Новый аккаунт", uploading: true))
@@ -179,7 +192,7 @@ final class SmokeScene: UIResponder, UIWindowSceneDelegate {
     let controller = UIViewController()
     let home = SpiritHome(page: .requests)
     let feed = home.feed!
-    controller.view.backgroundColor = .black
+    controller.view.backgroundColor = .systemBackground
     controller.view.addSubview(home)
     home.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([

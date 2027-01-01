@@ -8,6 +8,7 @@ struct HomeProfile: Equatable {
   var accounts = 0
   var uploading = false
   var error = ""
+  var light = false
 }
 
 final class ProfileHeader: UIView {
@@ -60,6 +61,11 @@ final class ProfileHeader: UIView {
   }
 
   required init?(coder: NSCoder) { nil }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    for button in [qr, edit] { button.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor }
+  }
 
   func render(_ p: HomeProfile) {
     name.text = p.name.isEmpty ? "Без имени" : p.name
