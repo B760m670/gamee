@@ -2,6 +2,7 @@
 import pathlib
 import secrets
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -59,7 +60,7 @@ def read(label, tap=False, before=False, attempts=14):
                 return tree
         if label == 'Создать аккаунт' and attempt in (3, 8):
             launch()
-        if label in ('Я записал', 'Продолжить', 'Обновления', 'Имя пользователя', 'Добавить и открыть чат') and attempt > 0:
+        if label in ('Я записал', 'Продолжить', 'Светлая тема', 'Обновления', 'Имя пользователя', 'Добавить и открыть чат') and attempt > 0:
             adb('shell', 'input', 'swipe', 500, 1400, 500, 500, 400)
     raise RuntimeError('Missing expected control ' + label)
 
@@ -68,6 +69,44 @@ def fingerprint(before=False):
     read('Настройки', True, before=before)
     tree = read('Конфиденциальность', before=before)
     return re.search(r'\b\d{4} \d{4} \d{4}\b', ET.tostring(tree, encoding='unicode'))[0]
+
+
+def appearance_switch(light):
+    # Check the actual native switch and rendered pixels on this disposable
+    # API 35 emulator. Never export the onboarding screen or account data.
+    tree = read('Светлая тема')
+    switches = [n for n in tree.iter('node') if n.get('package') == APP
+                and n.get('checkable') == 'true' and 'Светлая тема' in n.get('content-desc', '')]
+    if len(switches) != 1 or switches[0].get('checked') != str(light).lower():
+        raise RuntimeError('Unexpected appearance switch state')
+    frame = adb('exec-out', 'screencap')
+    width, height, fmt = struct.unpack_from('<III', frame)
+    size = width * height * 4
+    if not size or fmt not in (1, 2) or len(frame) - size not in (12, 16):
+        raise RuntimeError('Expected RGBA or RGBX screenshot')
+    # The centre of Settings is dominated by the current surface colour.
+    pixels = memoryview(frame)[-size:]
+    sample = [pixels[(y * width + x) * 4 + 1]
+              for y in range(height // 5, height * 4 // 5, 37)
+              for x in range(width // 10, width * 9 // 10, 37)]
+    median = sorted(sample)[len(sample) // 2]
+    if (light and median < 190) or (not light and median > 75):
+        raise RuntimeError(f'Wrong Settings background, median green {median}')
+    print('Verified rendered Settings', 'light' if light else 'dark', median, flush=True)
+    return switches[0]
+
+
+def check_appearance(original):
+    click(appearance_switch(False))
+    appearance_switch(True)
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    read('Чаты')
+    if fingerprint() != original:
+        raise RuntimeError('Account changed after switching themes')
+    click(appearance_switch(True))
+    appearance_switch(False)
+    print('Light mode survived a cold restart and switched back to dark', flush=True)
 
 
 def type_name(name):
@@ -94,32 +133,30 @@ def check_pending_claim():
     adb('shell', 'dumpsys', 'battery', 'set', 'status', '3')
     launch()
     read('Настройки', True)
-    read('Изм.', True)
     read('Имя пользователя', True)
     read('username', True)
     name = 'avd' + secrets.token_hex(5)
     type_name(name)
-    read('Имя свободно в локальном реестре')
+    read('Похоже, имя свободно')
     read('Готово', True)
-    read('Узел принял заявку')
+    read('Заявка сохранена')
     read('Закрыть', True)
     adb('shell', 'am', 'force-stop', APP)
     launch()
     read('Настройки', True)
-    read('Изм.', True)
     read('Имя пользователя', True)
-    read('Узел принял заявку')
+    read('Заявка сохранена')
     print('Pending username survived closing the screen and restarting', flush=True)
     adb('shell', 'dumpsys', 'battery', 'set', 'ac', '1')
     adb('shell', 'dumpsys', 'battery', 'set', 'status', '2')
-    read('Имя подтверждено в текущей цепочке', attempts=50)
+    read('Имя подтверждено на этом устройстве', attempts=50)
     read('Готово', True)
     read('@' + name)
     adb('shell', 'am', 'force-stop', APP)
     launch()
     read('имя или ссылка', True)
     type_name(name)
-    read('принадлежит вашему активному аккаунту')
+    read('@' + name + ' — это вы')
     print('OK local owner, persisted profile and exact username search', flush=True)
 
 
@@ -242,6 +279,7 @@ try:
     read('Установлена последняя версия')
     print('OK public channel and explicit recheck', flush=True)
     read('Закрыть', True)
+    check_appearance(original)
     check_pending_claim()
     check_photo()
 finally:
