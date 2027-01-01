@@ -60,7 +60,7 @@ def read(label, tap=False, before=False, attempts=14):
                 return tree
         if label == 'Создать аккаунт' and attempt in (3, 8):
             launch()
-        if label in ('Я записал', 'Продолжить', 'Светлая тема', 'Обновления', 'Имя пользователя', 'Добавить и открыть чат') and attempt > 0:
+        if label in ('Я записал', 'Продолжить', 'Светлая тема', 'Сеть', 'Обновления', 'Имя пользователя', 'Добавить и открыть чат') and attempt > 0:
             adb('shell', 'input', 'swipe', 500, 1400, 500, 500, 400)
     raise RuntimeError('Missing expected control ' + label)
 
@@ -107,6 +107,58 @@ def check_appearance(original):
     click(appearance_switch(True))
     appearance_switch(False)
     print('Light mode survived a cold restart and switched back to dark', flush=True)
+
+
+def network_switch(title, checked):
+    tree = read(title)
+    switches = [n for n in tree.iter('node') if n.get('package') == APP
+                and n.get('checkable') == 'true' and title in n.get('content-desc', '')]
+    if len(switches) != 1 or switches[0].get('checked') != str(checked).lower():
+        raise RuntimeError('Unexpected state for ' + title)
+    return switches[0]
+
+
+def consent(label):
+    # Android alert actions may be capitalized. Only select a button.
+    for _ in range(10):
+        time.sleep(1)
+        try:
+            adb('shell', 'uiautomator', 'dump', DUMP)
+            tree = ET.fromstring(adb('exec-out', 'cat', DUMP))
+        except (ET.ParseError, subprocess.CalledProcessError):
+            continue
+        for n in tree.iter('node'):
+            if (n.get('package') == APP and n.get('class') == 'android.widget.Button'
+                    and n.get('text', '').casefold() == label.casefold()):
+                click(n)
+                return
+    raise RuntimeError('Missing consent action ' + label)
+
+
+def check_link():
+    # Disposable, unnamed identity only, before any photo or username.
+    # No reverse lookup, QR, message or address from a real account.
+    discovery = 'Обнаружение через интернет'
+    read('Сеть', True)
+    click(network_switch(discovery, False))
+    consent('Без Spirit Link')
+    click(network_switch('Spirit Link', False))
+    consent('Включить')
+    network_switch('Spirit Link', True)
+    read('Чтобы вас нашли по имени', attempts=24)
+    adb('shell', 'am', 'force-stop', APP)
+    launch()
+    read('Настройки', True)
+    read('Сеть', True)
+    network_switch('Spirit Link', True)
+    read('Чтобы вас нашли по имени', attempts=24)
+    click(network_switch(discovery, True))
+    click(network_switch(discovery, False))
+    consent('Без Spirit Link')
+    network_switch('Spirit Link', False)
+    click(network_switch(discovery, True))
+    network_switch(discovery, False)
+    print('OK Spirit Link opt-in, live HTTPS, restart and revocation', flush=True)
 
 
 def type_name(name):
@@ -280,6 +332,7 @@ try:
     print('OK public channel and explicit recheck', flush=True)
     read('Закрыть', True)
     check_appearance(original)
+    check_link()
     check_pending_claim()
     check_photo()
 finally:
