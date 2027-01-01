@@ -1,4 +1,5 @@
 import { restoreAppearance, useAppearance, usePalette } from '../store/appearance'
+import { useHttpsLink } from '../hooks/useHttpsLink'
 import { useOperatorDiscovery } from '../hooks/useOperatorDiscovery'
 import { AndroidUpdates } from '../components/AndroidUpdates'
 import { Component, useEffect, useLayoutEffect, useMemo } from 'react'
@@ -13,7 +14,7 @@ import { useFonts, Nunito_700Bold, Nunito_800ExtraBold } from '@expo-google-font
 import {
   addP2pEventListener,
   configureInternet,
-  internetEnabled,
+  internetEnabled, linkEnabled,
   addChatEventListener,
 } from '../modules/spiritchat-crypto-core'
 import { useProfileStore, handleRecoveryBackupEvent } from '../store/profile'
@@ -82,13 +83,14 @@ export default function RootLayout() {
   const peerId = useProfileStore(s => s.peerId)
   const username = useProfileStore(s => s.username)
   useOperatorDiscovery(fingerprint, peerId)
+  useHttpsLink(fingerprint, peerId)
   useEffect(() => watchUsername(fingerprint), [fingerprint, peerId])
   useEffect(() => {
     if (!fingerprint || !peerId) return
     try {
       const enabled = internetEnabled()
       if (enabled) configureInternet(peerId, true, username)
-      useNetworkStore.getState().setInternet(fingerprint, enabled)
+      useNetworkStore.getState().setInternet(fingerprint, enabled, enabled && linkEnabled(peerId))
     } catch {
       useNetworkStore.getState().setInternet(fingerprint, false)
     }

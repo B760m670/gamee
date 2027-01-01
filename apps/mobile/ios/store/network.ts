@@ -3,7 +3,11 @@ import type { P2pEvent } from '../modules/spiritchat-crypto-core'
 import { useProfileStore } from './profile'
 import type { DirectoryState } from '../utils/operatorDirectory'
 
+export type LinkStatus = 'off' | 'starting' | 'ready' | 'failed' | 'manual'
+
 interface NetworkSnapshot {
+  linkEnabled: boolean
+  link: LinkStatus
   directory: DirectoryState
   internetEnabled: boolean
   search: { username: string; stage: string } | null
@@ -20,6 +24,8 @@ interface NetworkSnapshot {
 }
 
 const EMPTY: NetworkSnapshot = {
+  linkEnabled: false,
+  link: 'off',
   directory: 'idle',
   internetEnabled: false,
   search: null,
@@ -81,7 +87,8 @@ function updateSnapshot(snapshot: NetworkSnapshot, event: P2pEvent): NetworkSnap
 interface NetworkState {
   accounts: Record<string, NetworkSnapshot>
   setDirectory: (account: string, state: DirectoryState) => void
-  setInternet: (account: string, enabled: boolean) => void
+  setInternet: (account: string, enabled: boolean, linkEnabled?: boolean) => void
+  setLink: (account: string, link: LinkStatus) => void
   handleEvent: (event: P2pEvent) => void
 }
 
@@ -92,9 +99,14 @@ export const useNetworkStore = create<NetworkState>((set) => ({
       ...(state.accounts[account] ?? EMPTY), directory,
     } },
   })),
-  setInternet: (account, enabled) => set(state => ({
+  setLink: (account, link) => set(state => {
+    const current = state.accounts[account] ?? EMPTY
+    return current.link === link ? state : { accounts: { ...state.accounts, [account]: { ...current, link } } }
+  }),
+  setInternet: (account, enabled, linkEnabled = false) => set(state => ({
     accounts: { ...state.accounts, [account]: {
-      ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, reservationError: null, search: null,
+      ...(state.accounts[account] ?? EMPTY), internetEnabled: enabled, linkEnabled: enabled && linkEnabled,
+      link: enabled && linkEnabled ? state.accounts[account]?.link ?? 'starting' : 'off', reservationError: null, search: null,
     } },
   })),
   handleEvent: (event) => {

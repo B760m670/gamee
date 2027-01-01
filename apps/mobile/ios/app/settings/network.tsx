@@ -1,6 +1,6 @@
-import { entryProblem } from '../../utils/connectivity'
+import { entryAdvice, entryProblem } from '../../utils/connectivity'
 import { themedStyles } from '../../store/appearance'
-import { confirmDiscovery } from '../../utils/discoveryConsent'
+import { confirmDiscovery, confirmLink } from '../../utils/discoveryConsent'
 import { useEffect, useState } from 'react'
 import { Alert, Platform, Share, View, Text, TextInput, ScrollView, Pressable, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -17,7 +17,7 @@ import {
   p2pDial,
   bootstrapPeers,
   setBootstrapPeers,
-  configureInternet,
+  configureInternet, setLinkEnabled,
   p2pLocalPeerId,
   p2pLastStartupErrorDescription,
   p2pListenAddresses,
@@ -124,22 +124,24 @@ export default function NetworkScreen() {
         ? 'Имя отсутствует в текущей цепочке. Поиск по нему недоступен.'
         : owner.peerId !== peerId
           ? 'В текущей цепочке у имени другой владелец.'
+          : network.link === 'ready' ? 'Имя подтверждено локально. Spirit Link доступен для поиска.'
           : 'Имя подтверждено локально. Для объявления нужен маршрут и связь с другими узлами Spirit.')
     }).catch(() => { if (active) setNameStatus('Не удалось проверить имя.') })
     return () => { active = false }
-  }, [diagnostics, internetEnabled, username, peerId, network.chainHash, network.syncedAt])
-  function setDiscovery(enabled: boolean) {
+  }, [diagnostics, internetEnabled, username, peerId, network.chainHash, network.syncedAt, network.link])
+  function setDiscovery(enabled: boolean, link = false) {
     try {
       configureInternet(peerId, enabled, username)
-      useNetworkStore.getState().setInternet(account, enabled)
+      if (enabled) setLinkEnabled(peerId, link)
+      useNetworkStore.getState().setInternet(account, enabled, link)
     } catch {
       Alert.alert('Узел пока недоступен', 'Дождитесь запуска узла и попробуйте ещё раз.')
     }
   }
   function toggleDiscovery(enabled: boolean) {
     if (!enabled) return setDiscovery(false)
-    confirmDiscovery(() => {
-      if (peerId && peerId === useProfileStore.getState().peerId) setDiscovery(true)
+    confirmDiscovery(link => {
+      if (peerId && peerId === useProfileStore.getState().peerId) setDiscovery(true, link)
     })
   }
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
@@ -204,7 +206,7 @@ export default function NetworkScreen() {
   const failed = !snapshot.ready && !!snapshot.startupError
   const problem = entryProblem(network)
   const state = failed ? 'Не удалось подключиться' : !snapshot.ready ? 'Подключаемся…'
-    : problem ? problem : syncPeer ? 'Есть соединение' : connectedPeers.length ? 'Проверяем соединение…' : 'Ищем устройства…'
+    : problem ? problem : syncPeer ? 'Есть соединение' : connectedPeers.length ? 'Проверяем соединение…' : network.link === 'ready' ? 'Готовы к поиску' : 'Ищем устройства…'
 
   return (
     <View style={[s.root, { paddingTop: insets.top + 10 }]}>
@@ -229,6 +231,18 @@ export default function NetworkScreen() {
           <SettingsGroup>
             <SettingsSwitch title="Обнаружение через интернет" icon="globe-outline" color="#2588ed"
               value={internetEnabled} disabled={!peerId} onChange={toggleDiscovery} />
+            {internetEnabled && <SettingsSwitch separator title="Spirit Link" icon="link" color="#377ce5"
+              value={network.linkEnabled} disabled={!peerId} onChange={on => {
+                const apply = () => {
+                  if (!peerId || peerId !== useProfileStore.getState().peerId) return
+                  try {
+                    setLinkEnabled(peerId, on)
+                    useNetworkStore.getState().setInternet(account, true, on)
+                  } catch { Alert.alert('Не удалось изменить настройку') }
+                }
+                if (on) confirmLink(apply)
+                else apply()
+              }} />}
             {internetEnabled && <SettingsRow separator icon="at" color="#20a8df" title="Имя пользователя"
               value={username ? '@' + username : 'Задать'} onPress={() => router.push('/settings/username')} />}
             <SettingsRow separator title="Прямая доставка" icon="flash" color="#ed941b"
@@ -237,7 +251,11 @@ export default function NetworkScreen() {
           <Text style={[s.hint, s.caption]}>
             {failed ? 'Попробуем снова. Подробности в разделе «Диагностика».'
               : !internetEnabled ? 'Для поиска по имени в разных сетях включите обнаружение на обоих устройствах.'
-              : problem ? 'Для связи между разными сетями откройте «Ручная настройка» и добавьте адрес доступного узла. Поиск в общей Wi-Fi сети продолжает работать.'
+              : network.link === 'manual' ? 'Spirit Link приостановлен, пока заданы адреса вручную.'
+              : network.link === 'failed' ? 'Spirit Link временно недоступен. Повторим автоматически. Прямые подключения продолжают работать.'
+              : network.link === 'ready' && !username ? 'Чтобы вас нашли по имени, задайте его и дождитесь подтверждения. Также можно использовать QR-код.'
+              : network.link === 'ready' ? 'Spirit Link доступен. Для связи из разных сетей откройте приложение и включите эту настройку на обоих устройствах.'
+              : problem ? entryAdvice
               : !username ? 'Задайте имя, чтобы вас могли найти. Можно также поделиться QR-кодом.'
               : !syncPeer ? 'Поиск по имени станет доступен после подключения.'
               : 'Для поиска укажите точное имя собеседника в разделе «Чаты».'}
@@ -285,6 +303,7 @@ export default function NetworkScreen() {
                 <Text style={s.rowValue}>{copy.label}</Text>
               </View>
               <Text style={s.hint}>{copy.detail}</Text>
+              {network.link === 'ready' && <Text style={s.hint}>Здесь указана доступность по сетевым адресам. Дополнительно работает Spirit Link через HTTPS.</Text>}
             </Section>
             <Section title="Подключение">
               {internetEnabled && network.directory !== 'idle' && <Text style={s.hint}>{

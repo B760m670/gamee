@@ -235,7 +235,8 @@ fn roster(local: PeerId, text: &str) -> Result<Vec<Multiaddr>> {
 
 #[derive(Clone)]
 pub struct NetworkControl {
-    local: PeerId,
+    pub(crate) link: Arc<crate::link::Link>,
+    pub(crate) local: PeerId,
     file: PathBuf,
     manual: Arc<Mutex<Vec<Multiaddr>>>,
     discovery: Arc<Mutex<Discovery>>,
@@ -368,6 +369,7 @@ impl Peers {
             .collect::<Result<_>>()?;
         let mut peers = Self {
             control: NetworkControl {
+                link: Default::default(),
                 local,
                 file,
                 manual: Arc::new(Mutex::new(pins(local, entries)?)),
