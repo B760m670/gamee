@@ -121,7 +121,26 @@ run_client() {
 run_client "$b" recipient 10.72.2.1 >"$work/recipient.log" 2>&1 &
 recipient=$!
 await_log "$work/recipient.log" '^READY$' "$recipient"
-run_client "$a" sender 10.72.1.1 >"$work/sender.log" 2>&1
+if [[ $mode == wss ]]; then
+  # Simulate an unavailable uplink during the first search. Affect only the
+  # disposable sender namespace. Its only permitted egress after recovery
+  # remains TCP/443. Neither client receives the other client's address.
+  block=(OUTPUT -o uplink -p tcp --dport 443 -j REJECT --reject-with tcp-reset)
+  sudo ip netns exec "$a" iptables -I "${block[@]}"
+  run_client "$a" sender 10.72.1.1 >"$work/sender.log" 2>&1 &
+  sender=$!
+  await_log "$work/sender.log" '^Search waiting$' "$sender"
+  sleep 4
+  if grep -Eq 'Sender verified username|Sender decrypted reply|^Search resolved' "$work/sender.log"; then
+    echo "Unexpected discovery with no route" >&2
+    exit 1
+  fi
+  sudo ip netns exec "$a" iptables -D "${block[@]}"
+  wait "$sender"
+  echo "Original search resumed after loss of uplink, only TCP 443 available"
+else
+  run_client "$a" sender 10.72.1.1 >"$work/sender.log" 2>&1
+fi
 wait "$recipient"
 grep -q 'Sender verified username from ledger' "$work/sender.log"
 grep -q 'Recipient authenticated and decrypted first message' "$work/recipient.log"
